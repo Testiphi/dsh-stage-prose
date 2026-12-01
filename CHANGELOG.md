@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0
+
+- Promote rc.4 to the stable channel with the same plugin runtime, prompts, and configuration format.
+- Verify the file-backed settings page, silent-step reminders, and completion folding on DSH Web `0.2.1-rc.3` and `0.2.2-rc.5`. The compatibility ledger records the tested scenarios for each host.
+- Check Chinese and English progress updates with DeepSeek V4 Pro on three multi-step file tasks, including three consecutive silent steps and recovery from a failed read.
+
 ## 1.0.0-rc.4
 
 - Normalize generated client inputs to LF so Windows and Linux builds pass the same packaging check.

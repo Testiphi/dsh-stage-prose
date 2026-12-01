@@ -41,22 +41,22 @@ By default, stage text folds with reasoning and tool calls when the turn complet
 
 ### Installation
 
-**Web via npm.** Install the prerelease into the Web profile, then restart the Web host:
+**Web via npm.** Install the stable version into the Web profile, then restart the Web host.
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@next --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.0 --save-exact
 ```
 
-For an immediate install of this release, use `dsh plugin --profile web add dsh-stage-prose@1.0.0-rc.4 --save-exact`. Installer release-age policies and cached metadata can temporarily select an older version through `@next` or `@latest`, even when both npm tags already point to rc.4.
+The command pins 1.0.0. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
 
 **Tarball.**
 
-Use a prebuilt `dsh-stage-prose-1.0.0-rc.4.tgz`, or run `npm pack` from the source checkout to create it. In the commands below, replace the example with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.0-rc.4.tgz`.
+Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.0.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.0.tgz`.
 
 **Desktop.** Open DeepSeek Harness Desktop once to initialize its profile, then fully quit it from the application menu. Use the app's bundled CLI. Register it via **Manage dsh Command…** and open a new terminal, or invoke `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows) directly from the installation directory. The npm-installed DSH CLI cannot manage the desktop profile.
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.0-rc.4.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.0.tgz" --save-exact
 ```
 
 Reopen Desktop after installation. Keep the tarball at a stable path for future installs from the profile's saved dependency.
@@ -91,6 +91,6 @@ After verifying the imported files, remove the old package with `dsh plugin --pr
 
 ### Maintenance
 
-For the opt-in native settings regression, set `DSH_TEST_CLI` to the DSH JavaScript CLI entry (`bin.js`) and `STAGE_PROSE_TEST_PACKAGE` to a locally packed candidate tarball, then run `npm run test:settings-web`. The test creates its own temporary home and workspace, uses a scripted local model endpoint, and records evidence there. It does not use existing profiles. The new settings page has been verified on DSH `0.2.2-rc.5`.
+For the opt-in native settings regression, set `DSH_TEST_CLI` to the DSH JavaScript CLI entry (`bin.js`) and `STAGE_PROSE_TEST_PACKAGE` to a locally packed candidate tarball, then run `npm run test:settings-web`. The test creates its own temporary home and workspace, uses a scripted local model endpoint, and records evidence there. The native settings regression passed on DSH Web `0.2.1-rc.3` and `0.2.2-rc.5`. The ledger records the scenarios exercised on each host.
 
 Run `npm ci`, `npx playwright install chromium`, `npm test`, and `npm pack --dry-run`. Run `npm run build` after editing the DOM adapter. Before widening support, install the tarball in a clean profile for the new DSH version, verify host and client loading, and test a folded turn with written progress, reasoning, and tools. Update the version ledger and fixture if the host changes.

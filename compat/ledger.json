@@ -1,5 +1,56 @@
 {
-  "pluginRelease": "1.0.0-rc.4",
+  "pluginRelease": "1.0.0",
+  "stableCandidateWebValidation": {
+    "checkedOn": "2026-12-02",
+    "package": "dsh-stage-prose@1.0.0",
+    "source": "Local release tarball installed in three temporary Web homes with matching installation lockfile integrity.",
+    "nodeVersion": "24.22.3",
+    "scenarios": [
+      { "dshVersion": "0.2.1-rc.3", "install": "fresh", "initialState": "Schema 2 defaults, everySteps 3, retainProse false." },
+      { "dshVersion": "0.2.2-rc.5", "install": "public npm rc.4 to local 1.0.0", "initialState": "Schema 2 retained everySteps 7, explicit retainProse true, a custom field and custom guidance." },
+      { "dshVersion": "0.2.2-rc.5", "install": "public npm rc.4 to local 1.0.0", "initialState": "Legacy schema 1 was backed up byte for byte and migrated at activation, with everySteps 7, a custom field and custom guidance preserved." }
+    ],
+    "observations": [
+      "All three native editors passed separate saves, plain-file hot reload, conflict protection, draft retention and refresh persistence. Changes to retainProse immediately updated the current page.",
+      "A scripted endpoint observed the saved guidance and tail on all five requests and a single reminder after two silent steps. Live stage text was visible, then folded on completion together with four reasoning rows and four tool rows.",
+      "Anonymous reads returned 401 and wrong-Origin reads returned 403. Chromium reported zero page errors in all three runs."
+    ]
+  },
+  "liveModelValidation": {
+    "checkedOn": "2026-12-02",
+    "package": "dsh-stage-prose@1.0.0-rc.4",
+    "dshVersion": "0.2.2-rc.5",
+    "nodeVersion": "24.22.3",
+    "provider": "DeepSeek official API",
+    "model": "deepseek-v4-pro",
+    "method": "Three independent temporary Web homes installed the rc.4 release tarball. Chromium submitted synthetic six-record audits to ordinary DSH sessions with default plugin settings and Timeline absent. A loopback relay forwarded the host's tool list and streamed model responses. The counts below come from completed DSH session records. Visible text was also checked in the folded transcript.",
+    "scenarios": [
+      { "task": "Chinese inventory audit", "modelSteps": 5, "toolCalls": 7, "reminders": 1, "stageReplies": 1, "total": 54, "largestBatch": 3, "largestQuantity": 17 },
+      { "task": "Chinese audit with the first three reads requested quietly", "modelSteps": 8, "toolCalls": 8, "reminders": 1, "stageReplies": 2, "total": 55, "largestBatch": 2, "largestQuantity": 15 },
+      { "task": "English audit with a missing primary file and a backup reference", "modelSteps": 8, "toolCalls": 7, "reminders": 0, "stageReplies": 4, "total": 41, "largestBatch": 3, "largestQuantity": 12 }
+    ],
+    "observations": [
+      "Both Chinese runs received a reminder after three silent model steps and wrote a task-specific progress update in step 4. The English run described the failed read and followed the backup reference.",
+      "All three final answers identified the expected total and largest batch. After completion, the seven stage replies were hidden and the three final answers remained visible.",
+      "The seven stage replies and three final answers contained no verbatim role declaration, internal reminder, or system prompt excerpt in this review."
+    ],
+    "limitations": [
+      "These samples cover a single model on synthetic file tasks. Context compaction, other models and longer conversations were outside the scope of these runs.",
+      "In the inventory final answer the model speculated that two small batches might be split orders or restocking. The fixture recorded quantities only."
+    ]
+  },
+  "minimumHostSettingsValidation": {
+    "checkedOn": "2026-12-02",
+    "package": "dsh-stage-prose@1.0.0-rc.4",
+    "dshVersion": "0.2.1-rc.3",
+    "nodeVersion": "24.22.3",
+    "method": "Installed the release tarball matching npmRc4ReleaseValidation.integrity into a fresh Web home. Ran test/settings-web.mjs with Chromium, the minimum declared host and its matching built-in UI packages, and a local scripted endpoint.",
+    "observations": [
+      "The native editor migrated schema 1 with an exact backup and retained the custom field. Separate saves, manual hot reload, immediate retention styling, conflict rejection with the draft preserved, and reload persistence passed.",
+      "All five model requests included the saved guidance and tail. With everySteps 2 and Timeline absent, the first reminder appeared in request 3. Diagnostics recorded one injection.",
+      "Live stage prose was visible. On completion it folded with four reasoning rows and four tool rows. Anonymous reads returned HTTP 401, wrong-Origin reads returned 403, and Chromium reported zero page errors."
+    ]
+  },
   "npmRc4ReleaseValidation": {
     "checkedOn": "2026-11-27",
     "sourceCommit": "aeeef343f31138dd31a5d14564385411b2b2c71a",
@@ -19,7 +70,7 @@
       "npm and npmmirror both exposed rc.4 with latest and next pointing to it. Separate tag-based installs initially chose rc.2 under release-age policy and cached metadata. A profile-local exception for dsh-stage-prose@1.0.0-rc.4 plus fresh registry metadata resolved both tags to rc.4; exact-version installs added the version-specific exception automatically. Only isolated homes were changed."
     ],
     "limitations": [
-      "The rc.4 native settings page was tested on DSH 0.2.2-rc.5 only. Older host evidence does not establish support for this new page.",
+      "These three registry-install runs covered DSH 0.2.2-rc.5. The later minimum-host run is recorded under minimumHostSettingsValidation.",
       "Scripted model responses verify transport, reminder timing, configuration effects, and folding. They do not measure an unconstrained model's adherence to narration or output-boundary guidance."
     ]
   },
@@ -39,7 +90,7 @@
       "Anonymous requests to the settings API returned 401; authenticated requests from an untrusted Origin returned 403. Chromium reported no page errors."
     ],
     "limitations": [
-      "The new settings page is verified on DSH 0.2.2-rc.5 only. Earlier loading and transcript evidence elsewhere in this ledger does not establish settings-page support on those versions.",
+      "This prepublication run covered DSH 0.2.2-rc.5. The later rc.4 test on the minimum declared host is recorded under minimumHostSettingsValidation.",
       "The model endpoint was scripted to make reminder timing and visibility assertions reproducible; this does not measure a model's adherence to narration guidance."
     ]
   },
@@ -115,7 +166,7 @@
   },
   "declaredDshRange": ">=0.2.1-rc.3 <0.3.0-0",
   "checks": {
-    "0.2.1-rc.3": ["source review", "Chromium contract fixture", "isolated Web package install and host/client load"],
+    "0.2.1-rc.3": ["source review", "Chromium contract fixture", "isolated Web package install and host/client load", "rc.4 native settings Web regression"],
     "0.2.2-rc.1": ["shipped client review", "Chromium contract fixture", "isolated Web package install and host/client load", "isolated Web session regression from npm"],
     "0.2.2-rc.3": ["isolated Web package install and host/client load", "isolated Web session regression from npm"]
   },

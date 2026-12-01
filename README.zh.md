@@ -41,22 +41,22 @@
 
 ### 安装
 
-**Web 端通过 npm 安装。** 将预发布版装到 Web profile，再重启 Web 宿主：
+**Web 端通过 npm 安装。** 运行以下命令将正式版装到 Web profile，然后重启 Web 宿主。
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@next --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.0 --save-exact
 ```
 
-需要立即安装本次发布时，请使用 `dsh plugin --profile web add dsh-stage-prose@1.0.0-rc.4 --save-exact`。安装器的新版本等待策略和元数据缓存可能让 `@next` 或 `@latest` 暂时选到旧版，即使 npm 上两个标签已指向 rc.4。
+此命令固定安装 1.0.0。使用 `@latest` 时，安装器的发布等待策略和元数据缓存可能使其暂时选到较早的版本。
 
 **通过 tarball 安装。**
 
-使用预构建的 `dsh-stage-prose-1.0.0-rc.4.tgz`，或在源码仓库中运行 `npm pack` 生成。请将命令中的示例替换为 tarball 的绝对路径。Windows 路径可写成 `E:/Downloads/dsh-stage-prose-1.0.0-rc.4.tgz`。
+在源码仓库中运行 `npm pack` 生成 `dsh-stage-prose-1.0.0.tgz`。请将命令中的示例替换为 tarball 的绝对路径。Windows 路径可写成 `E:/Downloads/dsh-stage-prose-1.0.0.tgz`。
 
 **桌面端。** 先启动一次 DeepSeek Harness Desktop 以初始化 profile，再从应用菜单彻底退出。用应用附带的 CLI。可以通过应用菜单的「管理 dsh 命令…」注册后打开新终端，也可以直接调用安装目录中的 `resources/runtime/cli/bin/dsh`（Windows 为 `dsh.cmd`）。通过 npm 安装的 DSH CLI 无法管理桌面 profile。
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.0-rc.4.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.0.tgz" --save-exact
 ```
 
 安装后重新打开桌面应用。请把 tarball 保存在固定路径，供 profile 按已保存的依赖重新安装时使用。
@@ -91,4 +91,4 @@ node scripts/import-legacy.mjs "/absolute/path/to/old/plugin-directory"
 
 ### 维护验证
 
-原生设置页专项回归：将 `DSH_TEST_CLI` 设为 DSH 的 JavaScript CLI 入口（`bin.js`），将 `STAGE_PROSE_TEST_PACKAGE` 设为本地候选 tarball 的路径，再运行 `npm run test:settings-web`。测试会创建独立的临时 home 和工作区，使用本地脚本模型端点，并在临时目录记录证据，不使用现有 profile。新设置页目前验证到 DSH `0.2.2-rc.5`。
+原生设置页专项回归可通过 `npm run test:settings-web` 运行。将 `DSH_TEST_CLI` 设为 DSH 的 JavaScript CLI 入口（`bin.js`），将 `STAGE_PROSE_TEST_PACKAGE` 设为本地候选 tarball 的路径。测试在独立的临时 home 和工作区中使用本地脚本模型，并将证据保存在临时目录。DSH Web `0.2.1-rc.3` 和 `0.2.2-rc.5` 均已通过原生设置页专项回归，各宿主的实测范围见兼容记录。

@@ -13,7 +13,7 @@ test('file editor migrates, preserves custom fields, validates writes, and detec
   t.after(() => {
     if (originalHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = originalHome
-    rmSync(directory, { recursive: true, force: true })
+    rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
   })
   const config = openConfig()
   const original = '{"schemaVersion":1,"everySteps":7,"custom":"preserve"}'
