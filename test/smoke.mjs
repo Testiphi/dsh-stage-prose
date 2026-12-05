@@ -171,10 +171,22 @@ try {
   writeFileSync(SETTINGS_PATH, JSON.stringify({ schemaVersion: 2, enabled: true, everySteps: 2, coordinateTimeline: false, tailReminder: 'Custom tail', reminderEn: 'Custom progress instruction' }))
   writeFileSync(join(data, 'guidance.md'), 'Custom guidance')
   check('custom guidance remains intact', main.text() === 'Custom guidance')
-  check('custom tail retains the fixed output boundary', tail.text() === `Custom tail\n\n${PROGRESS_BOUNDARIES.zh}`)
+  check('custom English tail retains the English output boundary', tail.text() === `Custom tail\n\n${PROGRESS_BOUNDARIES.en}`)
+  writeFileSync(SETTINGS_PATH, JSON.stringify({ schemaVersion: 2, enabled: true, everySteps: 2, coordinateTimeline: false, tailReminder: '自定义尾部提醒', reminderEn: 'Custom progress instruction' }))
+  check('custom Chinese tail retains the Chinese output boundary', tail.text() === `自定义尾部提醒\n\n${PROGRESS_BOUNDARIES.zh}`)
   silent(); silent()
   const customReminder = await preStep(11, 3)
   check('custom reminder retains the output boundary', customReminder.messages[0]?.content[0]?.text === `Custom progress instruction\n\n${PROGRESS_BOUNDARIES.en}`)
+
+  emit({ type: 'user/message', data: { content: [{ type: 'text', text: '[attachment: notes.md]' }, { type: 'text', text: '请帮我核查发布状态' }], source: { kind: 'user' } } })
+  silent(); silent()
+  const zhMultiBlock = await preStep(12, 3)
+  check('multi-block user message uses last text block for Chinese language detection', zhMultiBlock.messages[0]?.content[0]?.text.endsWith(PROGRESS_BOUNDARIES.zh))
+
+  emit({ type: 'user/message', data: { content: [{ type: 'text', text: '附件上下文' }, { type: 'text', text: 'Please check the release status' }], source: { kind: 'user' } } })
+  silent(); silent()
+  const enMultiBlock = await preStep(13, 3)
+  check('multi-block user message uses last text block for English language detection', enMultiBlock.messages[0]?.content[0]?.text.endsWith(PROGRESS_BOUNDARIES.en))
 
   const log = readFileSync(join(data, 'diagnostics.log'), 'utf8')
   check('nudge logged', log.includes('nudge session=session-'))

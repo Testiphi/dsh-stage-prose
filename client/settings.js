@@ -44,11 +44,12 @@ export function installSettingsPage(ctx, React, applyRetention, css) {
       standalone: 'Stage Prose is using its own silent-step reminders.', timeline: 'Timeline is loaded. Supported sessions use coordinated reminders.', off: 'Silent-step reminders are off.',
     },
   }
-  const nativeForm = ctx.configForms.get('ui-chat')
+  const nativeForm = ctx.configForms?.get?.('ui-chat')
+  const emptyNative = { value: null }
   const subscribeLocale = listener => ctx.locale.subscribe(listener)
   const readLocale = () => ctx.locale.getSnapshot()
-  const subscribeNative = listener => nativeForm.subscribe(listener)
-  const readNative = () => nativeForm.getSnapshot()
+  const subscribeNative = listener => nativeForm ? nativeForm.subscribe(listener) : () => {}
+  const readNative = () => nativeForm ? nativeForm.getSnapshot() : emptyNative
 
   function Editor() {
     const locale = useSyncExternalStore(subscribeLocale, readLocale)

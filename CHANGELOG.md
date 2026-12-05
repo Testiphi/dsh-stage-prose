@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- Fix `userText()` in `core/narration.js` to scan backwards and use the last non-empty text block for language detection in multi-block user messages.
+- Select the localized `PROGRESS_BOUNDARIES` language from the configured `tailReminder` in `index.js` instead of hardcoding Chinese.
+- Guard `ctx.configForms?.get?.('ui-chat')` in `client/settings.js` so the native settings page remains safe if the host omits the `ui-chat` config form.
+- Refresh bilingual plugin metadata descriptions (`locale/zh-CN.json`, `locale/en.json`) to reflect completion auto-folding.
+- Expand `test/smoke.mjs` coverage for multi-block language detection and localized custom tail boundaries.
+
 ## 1.0.0
 
 - Promote rc.4 to the stable channel with the same plugin runtime, prompts, and configuration format.

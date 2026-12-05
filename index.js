@@ -76,7 +76,10 @@ export function apply(ctx) {
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'deployment:stage-report-tail',
     order: tailOrder(ctx.systemPrompt),
-    text: () => `${readSettings().tailReminder}\n\n${PROGRESS_BOUNDARIES.zh}`,
+    text: () => {
+      const tail = readSettings().tailReminder
+      return `${tail}\n\n${PROGRESS_BOUNDARIES[detectLanguage(tail)] ?? PROGRESS_BOUNDARIES.zh}`
+    },
   }), 'stage-prose.tail()')
 
   /** Per-session narration facts: silent steps since the last written update, and interface language. */

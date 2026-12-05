@@ -44,19 +44,19 @@ By default, stage text folds with reasoning and tool calls when the turn complet
 **Web via npm.** Install the stable version into the Web profile, then restart the Web host.
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@1.0.0 --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.1 --save-exact
 ```
 
-The command pins 1.0.0. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
+The command pins 1.0.1. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
 
 **Tarball.**
 
-Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.0.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.0.tgz`.
+Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.1.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.1.tgz`.
 
 **Desktop.** Open DeepSeek Harness Desktop once to initialize its profile, then fully quit it from the application menu. Use the app's bundled CLI. Register it via **Manage dsh Command…** and open a new terminal, or invoke `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows) directly from the installation directory. The npm-installed DSH CLI cannot manage the desktop profile.
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.0.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.1.tgz" --save-exact
 ```
 
 Reopen Desktop after installation. Keep the tarball at a stable path for future installs from the profile's saved dependency.

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Stage Prose",
-    "description": "Progress narration and readable collapsed turns."
+    "description": "Live progress updates during long tasks, auto-folded on completion."
   }
 }

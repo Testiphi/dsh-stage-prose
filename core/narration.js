@@ -41,10 +41,15 @@ export function hasReportedText(message) {
 export function userText(message) {
   const blocks = message?.content
   if (!Array.isArray(blocks)) return ''
-  for (const block of blocks) {
-    if (block?.type === 'text' && typeof block.text === 'string') return block.text
+  let fallback = ''
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i]
+    if (block?.type === 'text' && typeof block.text === 'string') {
+      if (block.text.trim() !== '') return block.text
+      if (fallback === '') fallback = block.text
+    }
   }
-  return ''
+  return fallback
 }
 
 /** Interface language for the nudge: Chinese when the latest user text is Chinese. */
