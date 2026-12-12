@@ -1,10 +1,21 @@
 import { copyFileSync, constants, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULTS } from './narration.js'
 
 const defaults = new URL('../defaults/', import.meta.url)
+// The two shipped guidance.md templates (c41f335 and 00f93a2). Keep user files intact.
+const legacyGuidance = new Set([
+  'a457585119ddc95e1b0c801d3fe83ea0b900fce93709f0537782437542f92bd8',
+  'f5ef610a64ada59a630a95b19ad3a91075b083eece40c45aae43194b29743840',
+])
+
+export function effectiveGuidance(text, fallback) {
+  const digest = createHash('sha256').update(text.replaceAll('\r\n', '\n').trim()).digest('hex')
+  return legacyGuidance.has(digest) ? fallback : text
+}
+
 const currentVersion = 2
 const migrations = {
   0: (value) => ({ ...value, schemaVersion: 1 }),
@@ -87,7 +98,7 @@ export function openConfig() {
     } catch { return DEFAULTS }
   }
   function readGuidance() {
-    try { return readFileSync(guidancePath, 'utf8').replace(/^\uFEFF/, '').trim() || defaultGuidance }
+    try { return effectiveGuidance(readFileSync(guidancePath, 'utf8'), defaultGuidance).trim() || defaultGuidance }
     catch { return defaultGuidance }
   }
   return { dir, settingsPath, guidancePath, defaultGuidance, readSettings, readGuidance }

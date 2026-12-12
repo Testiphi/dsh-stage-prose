@@ -33,10 +33,10 @@ test('imports legacy files without overwriting, backs up before migrating, and r
   assert.equal(readGuidance(), 'Edited guidance')
   const future = '{"schemaVersion":99,"everySteps":9}'
   writeFileSync(settingsPath, future)
-  assert.equal(readSettings().everySteps, 3)
+  assert.equal(readSettings().everySteps, 6)
   assert.equal(readFileSync(settingsPath, 'utf8'), future)
   writeFileSync(settingsPath, '{ broken')
-  assert.equal(readSettings().everySteps, 3)
+  assert.equal(readSettings().everySteps, 6)
   assert.equal(readFileSync(settingsPath, 'utf8'), '{ broken')
   writeFileSync(settingsPath, '{"schemaVersion":2,"retainProse":false}')
   assert.equal(readSettings().retainProse, false)

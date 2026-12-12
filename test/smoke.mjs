@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, readdi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { PROGRESS_BOUNDARIES } from '../core/narration.js'
+import { PROGRESS_BOUNDARIES } from '../core/progress.js'
 
 const PLUGIN_DIR = join(fileURLToPath(import.meta.url), '..', '..')
 const INDEX_URL = pathToFileURL(join(PLUGIN_DIR, 'index.js')).href

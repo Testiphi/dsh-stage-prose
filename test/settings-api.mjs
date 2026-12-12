@@ -6,6 +6,43 @@ import { test } from 'node:test'
 import { openConfig } from '../core/config.js'
 import { createSettingsStore, installSettingsApi } from '../core/settings-api.js'
 
+test('compact DSH defaults apply to both old templates without rewriting files or overriding custom prompts', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'stage-prose-upgrade-'))
+  const original = process.env.DSH_HOME
+  process.env.DSH_HOME = directory
+  t.after(() => {
+    if (original === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = original
+    rmSync(directory, { recursive: true, force: true })
+  })
+  const config = openConfig()
+  const editor = createSettingsStore(config)
+  const fresh = editor.read()
+  assert.equal(fresh.settings.everySteps, 6)
+  assert.match(fresh.settings.reminderZh, /仅本次有效.*30 字/)
+  assert.match(fresh.settings.reminderEn, /this step only.*18 words/)
+  assert.match(fresh.settings.tailReminder, /进度最多一句/)
+  const settings = JSON.stringify({ schemaVersion: 2, everySteps: 3, reminderZh: '自定提醒' })
+  writeFileSync(config.settingsPath, settings)
+  for (const ref of ['c41f335', '00f93a2']) {
+    const legacy = '\uFEFF' + readFileSync(new URL('./fixtures/guidance-' + ref + '.md', import.meta.url), 'utf8').replace(/\r?\n/g, '\r\n')
+    writeFileSync(config.guidancePath, legacy)
+    const view = editor.read()
+    assert.equal(view.guidance, config.defaultGuidance)
+    assert.equal(config.readGuidance(), view.guidance.trim())
+    assert.match(view.guidance, /默认安静执行/)
+    assert.equal(view.settings.everySteps, 3)
+    assert.equal(view.settings.reminderZh, '自定提醒')
+    assert.equal(readFileSync(config.settingsPath, 'utf8'), settings)
+    assert.equal(readFileSync(config.guidancePath, 'utf8'), legacy)
+    const custom = legacy + '我的额外要求'
+    writeFileSync(config.guidancePath, custom)
+    assert.equal(editor.read().guidance, custom)
+    assert.equal(config.readGuidance(), custom.trim())
+    assert.throws(() => editor.saveGuidance({ revision: view.guidanceRevision, text: 'stale' }), { code: 'CONFLICT' })
+  }
+})
+
 test('file editor migrates, preserves custom fields, validates writes, and detects stale drafts', t => {
   const directory = mkdtempSync(join(tmpdir(), 'stage-prose-editor-'))
   const originalHome = process.env.DSH_HOME

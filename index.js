@@ -2,7 +2,8 @@ import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openConfig } from './core/config.js'
 import { installSettingsApi } from './core/settings-api.js'
-import { PROGRESS_BOUNDARIES, detectLanguage, hasReportedText, isSubagent, reminderMessage, sessionKey, userText } from './core/narration.js'
+import { createProgressMiddleware, PROGRESS_BOUNDARIES, detectLanguage } from './core/progress.js'
+import { hasReportedText, isSubagent, reminderMessage, sessionKey, userText } from './core/narration.js'
 
 /** Cordis plugin name. */
 export const name = 'stage-prose'
@@ -82,44 +83,21 @@ export function apply(ctx) {
     },
   }), 'stage-prose.tail()')
 
-  /** Per-session narration facts: silent steps since the last written update, and interface language. */
-  const sessions = new Map()
-
-  const stateOf = (session) => {
-    const key = sessionKey(session)
-    if (key === '') return undefined
-    let state = sessions.get(key)
-    if (state === undefined) {
-      state = { silent: 0, lang: 'zh' }
-      sessions.set(key, state)
-    }
-    return state
-  }
+  const progress = createProgressMiddleware()
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
+    const id = sessionKey(session)
     if (event?.type === 'turn/start') {
-      const state = stateOf(session)
-      if (state !== undefined) state.silent = 0
-      return
-    }
-    if (event?.type === 'assistant/message') {
-      const state = stateOf(session)
-      if (state === undefined) return
-      state.silent = hasReportedText(event.data?.message) ? 0 : state.silent + 1
-      return
-    }
-    if (event?.type === 'user/message') {
-      const data = event.data
-      if (data?.source?.kind !== 'user') return
-      const state = stateOf(session)
-      if (state === undefined) return
-      const text = userText(data)
-      if (text.trim() !== '') state.lang = detectLanguage(text)
+      progress.startTurn(id)
+    } else if (event?.type === 'assistant/message') {
+      progress.endStep(id, { hasVisibleText: hasReportedText(event.data?.message) })
+    } else if (event?.type === 'user/message' && event.data?.source?.kind === 'user') {
+      progress.userMessage(id, userText(event.data))
     }
   }), 'stage-prose.session-events')
 
   ctx.effect(() => ctx.on('session/disposed', (session) => {
-    sessions.delete(sessionKey(session))
+    progress.dispose(sessionKey(session))
   }), 'stage-prose.session-gc')
 
   ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
@@ -135,13 +113,10 @@ export function apply(ctx) {
     )) return decision
     const session = agent?.session
     if (isSubagent(session)) return decision
-    const state = stateOf(session)
-    if (state === undefined) return decision
-    if (state.silent < current.everySteps) return decision
-    const text = state.lang === 'en' ? current.reminderEn : current.reminderZh
-    const message = reminderMessage(text, state.lang)
-    state.silent = 0
-    log(`nudge session=${sessionKey(session).slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${state.lang}`)
+    const reminder = progress.beforeStep(sessionKey(session), current)
+    if (!reminder) return decision
+    const message = reminderMessage(reminder.instruction)
+    log(`nudge session=${sessionKey(session).slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${reminder.language}`)
     return { ...decision, messages: [...decision.messages, message] }
   }, { prepend: true }), 'stage-prose.nudge')
 

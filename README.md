@@ -10,7 +10,7 @@
 
 ### Why Stage Prose?
 
-- **Smart Silent-Step Triggers (`everySteps: 1–50`, default `3`)**: Prompts for a progress update only after N consecutive steps without visible text. Written updates reset the counter, helping you follow long tool-heavy workflows.
+- **Smart Silent-Step Triggers (`everySteps: 1–50`, default `6`)**: Prompts for a progress update only after N consecutive steps without visible text. Written updates reset the counter, helping you follow long tool-heavy workflows.
 - **Live Visibility, Clean Auto-Folding**: Displays stage updates in real time during execution, then folds them with reasoning and tool calls on completion so only the final answer stays in view (or set `retainProse: true` to keep them visible).
 - **Hot-Reload Customization**: Tailor narration style and bilingual reminder prompts (`guidance.md`, `reminderEn`, `reminderZh`, `tailReminder`) on demand with no restart required.
 - **Timeline Coordination & Verified Coexistence**: Automatically coordinates with enabled official or standalone Timeline plugins when their planning tools are available to the current agent (`coordinateTimeline: true`), preventing duplicate maintenance reminders. Tested alongside context, cost, safety, and sidebar plugins, with a versioned [compatibility ledger](compat/ledger.json).
@@ -25,7 +25,7 @@ The side-chat panel opens successfully in the tested combination. Side-chat send
 
 #### How can I get updates when the model keeps calling tools without saying anything?
 
-Set `everySteps`, which defaults to `3` consecutive steps without visible text and accepts `1–50`. The reminder enters the next model request. A step may contain several tool calls, and written updates reset the silence counter.
+Set `everySteps`, which defaults to `6` consecutive steps without visible text and accepts `1–50`. The reminder enters the next model request. A step may contain several tool calls, and written updates reset the silence counter.
 
 #### Can the agent keep me informed without repeated questions or a “continue” message?
 
@@ -44,19 +44,19 @@ By default, stage text folds with reasoning and tool calls when the turn complet
 **Web via npm.** Install the stable version into the Web profile, then restart the Web host.
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@1.0.1 --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.2 --save-exact
 ```
 
-The command pins 1.0.1. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
+The command pins 1.0.2. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
 
 **Tarball.**
 
-Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.1.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.1.tgz`.
+Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.2.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.2.tgz`.
 
 **Desktop.** Open DeepSeek Harness Desktop once to initialize its profile, then fully quit it from the application menu. Use the app's bundled CLI. Register it via **Manage dsh Command…** and open a new terminal, or invoke `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows) directly from the installation directory. The npm-installed DSH CLI cannot manage the desktop profile.
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.1.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.2.tgz" --save-exact
 ```
 
 Reopen Desktop after installation. Keep the tarball at a stable path for future installs from the profile's saved dependency.
@@ -65,11 +65,13 @@ For a Web tarball install, use the Web CLI with `--profile web` in the install c
 
 ### Settings and upgrading
 
+Version 1.0.2 asks for a single short update only when something changes. Existing step settings stay in place. Unmodified early guidance templates use the new wording at runtime without rewriting the file. Custom prompts remain in effect.
+
 **Native settings page (since 1.0.0-rc.4):** Open DSH **Plugins → Stage Prose** and its configuration section. Silent-step reminders, consecutive silent steps, retained stage text, and Timeline coordination come first. Expand **Advanced settings** for main guidance, bilingual reminders, tail guidance, and diagnostic logging. Settings and main guidance are saved separately.
 
 The page edits the same `settings.json` and `guidance.md` files below, without a second configuration store. Saved settings apply to subsequent model steps; prose visibility updates immediately on the current page. Manual file editing remains supported. A clean page periodically rereads the files; unsaved drafts are preserved, and saving refuses to overwrite external changes until you reload the files.
 
-Edit `$DSH_HOME/plugin-data/dsh-stage-prose/settings.json` or `guidance.md`. With no `DSH_HOME`, the home is `~/.dsh`. Settings and wording are read on demand. `enabled` controls silent-step reminders. `everySteps` is 1–50 (default 3), `debugLog` is off by default, and `tailReminder`, `reminderZh`, and `reminderEn` override the default wording. Reminders are recorded as plugin context in the local session log.
+Edit `$DSH_HOME/plugin-data/dsh-stage-prose/settings.json` or `guidance.md`. With no `DSH_HOME`, the home is `~/.dsh`. Settings and wording are read on demand. `enabled` controls silent-step reminders. `everySteps` is 1–50 (default 6), `debugLog` is off by default, and `tailReminder`, `reminderZh`, and `reminderEn` override the default wording. Reminders are recorded as plugin context in the local session log.
 
 The bundle defaults Work details to Standard, collapse timing to completion, and Replies After Collapse to Final answer only. Progress remains visible during the task and folds with tools when the turn completes. Explicit user overrides in DSH's profile or home settings take precedence over bundle defaults.
 

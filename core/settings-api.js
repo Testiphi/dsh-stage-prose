@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { settingsFrom } from './config.js'
+import { effectiveGuidance, settingsFrom } from './config.js'
 import { DEFAULTS } from './narration.js'
 
 class SettingsError extends Error {
@@ -65,7 +65,7 @@ export function createSettingsStore(config, status = () => ({})) {
     return {
       settings: settingsFrom(settingsDocument(settings.text)),
       settingsRevision: settings.revision,
-      guidance: guidance.text,
+      guidance: effectiveGuidance(guidance.text, config.defaultGuidance),
       guidanceRevision: guidance.revision,
       status: status(),
     }
@@ -97,7 +97,7 @@ export function createSettingsStore(config, status = () => ({})) {
     }
     const previous = read()
     replaceFile(config.guidancePath, payload.revision, payload.text, config.defaultGuidance)
-    return { ...previous, guidance: payload.text, guidanceRevision: fileRevision(payload.text) }
+    return { ...previous, guidance: effectiveGuidance(payload.text, config.defaultGuidance), guidanceRevision: fileRevision(payload.text) }
   }
   return { read, saveSettings, saveGuidance }
 }

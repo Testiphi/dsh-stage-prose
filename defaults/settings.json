@@ -3,6 +3,6 @@
   "enabled": true,
   "retainProse": false,
   "coordinateTimeline": true,
-  "everySteps": 3,
+  "everySteps": 6,
   "debugLog": false
 }

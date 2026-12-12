@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- Keep routine work quiet. Ask for one short update only when there is a new result or blocker. Final answers remain unrestricted.
+- Set the DSH default to six silent steps for fresh installations. Keep existing step settings and custom prompts. Recognize both earlier stock guidance templates without rewriting user files.
+
 ## 1.0.1
 
 - Fix `userText()` in `core/narration.js` to scan backwards and use the last non-empty text block for language detection in multi-block user messages.
