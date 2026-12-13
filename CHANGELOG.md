@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3-rc.1
+
+- Support DSH 0.3.0-rc.1 alongside the existing 0.2 range. Keep the same prompts, settings and reminder timing.
+- Verify completed-turn retention against the installed Web client stylesheet and check that reasoning and tool rows stay folded.
+
 ## 1.0.2
 
 - Keep routine work quiet. Ask for one short update only when there is a new result or blocker. Final answers remain unrestricted.

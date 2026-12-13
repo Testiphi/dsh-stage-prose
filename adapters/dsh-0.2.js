@@ -1,4 +1,4 @@
-// ChatNodeSeat in 0.2.1-rc.3 and 0.2.2-rc.1 exposes these same attributes.
+// ChatNodeSeat in 0.2.1-rc.3, 0.2.2-rc.1 and 0.3.0-rc.1 exposes these same attributes.
 const assistant = '[data-chat-flow-kind="assistant-step"]:not([data-chat-group-part="reasoning"])'
 const body = ':is(p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote, table):not([data-markdown-variant="compact"] *, [hidden] [hidden], [hidden] [hidden] *)'
 

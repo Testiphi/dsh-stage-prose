@@ -5,7 +5,7 @@ import { chromium } from 'playwright'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const client = new URL('../client.js', import.meta.url)
-for (const version of ['0.2.1-rc.3', '0.2.2-rc.1']) {
+for (const version of ['0.2.1-rc.3', '0.2.2-rc.1', '0.3.0-rc.1']) {
   test('Chromium collapsed-turn contract: ' + version, async (t) => {
     const browser = await chromium.launch({ executablePath: process.env.STAGE_PROSE_CHROMIUM })
     t.after(() => browser.close())

@@ -100,6 +100,7 @@ try{
  await form.getByRole('checkbox',{name:'与 Timeline 协同'}).uncheck();await save();
  assert.equal((await disk()).custom,'preserve-me');assert.equal((await disk()).enabled,false);
  assert.equal(await page.locator('style#dsh-stage-prose').count(),1);
+ const retentionCss=await page.locator('style#dsh-stage-prose').textContent();
  await form.getByRole('checkbox',{name:'静默提醒',exact:true}).check();
  await form.getByRole('checkbox',{name:'完成后保留阶段正文'}).uncheck();
  await form.getByRole('checkbox',{name:'与 Timeline 协同'}).check();await save();
@@ -148,11 +149,19 @@ try{
  await page.waitForTimeout(300);
  const visibility=await row.evaluate(el=>getComputedStyle(el).contentVisibility);
  assert.equal(visibility,'hidden');
- const foldedRows=await page.locator('[data-chat-flow-kind="tool-call"],[data-chat-flow-kind="assistant-step"][data-chat-group-part="reasoning"]').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).contentVisibility));
+ const foldedVisibility=()=>page.locator('[data-chat-flow-kind="tool-call"],[data-chat-flow-kind="assistant-step"][data-chat-group-part="reasoning"]').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).contentVisibility));
+ const foldedRows=await foldedVisibility();
  assert.equal(foldedRows.length,8);
  assert(foldedRows.every(value=>value==='hidden'));
+ // Exercise the actual stylesheet on the completed host DOM, including grouped reasoning.
+ const retained=await page.addStyleTag({content:retentionCss});
+ assert.equal(await row.evaluate(el=>getComputedStyle(el).contentVisibility),'visible');
+ assert.deepEqual(await foldedVisibility(),foldedRows);
+ await retained.evaluate(el=>el.remove());
+ assert.equal(await row.evaluate(el=>getComputedStyle(el).contentVisibility),'hidden');
+ await page.getByText(final,{exact:true}).waitFor({state:'visible'});
  const diag=await readFile(join(data,'diagnostics.log'),'utf8');
- result={migration:true,separateSaves:true,manualReload:true,conflictDraftPreserved:true,reloadPersistence:true,unauthorized:unauth.status,wrongOrigin:wrongOrigin.status,requests,liveProgress:true,completedProgress:visibility,foldedRows,nudges:diag.match(/nudge session=/g)?.length??0,errors};
+ result={migration:true,separateSaves:true,manualReload:true,conflictDraftPreserved:true,reloadPersistence:true,unauthorized:unauth.status,wrongOrigin:wrongOrigin.status,requests,liveProgress:true,retentionStyle:true,completedProgress:visibility,foldedRows,nudges:diag.match(/nudge session=/g)?.length??0,errors};
  assert.equal(requests.length,5);assert.deepEqual(requests.map(x=>x.toolResults),[0,1,2,3,4]);
  assert.deepEqual(requests.map(x=>x.stage),[false,false,true,true,true]);
  assert(requests.every(x=>x.guidance&&x.tail));assert.equal(result.nudges,1);assert.deepEqual(errors,[]);
