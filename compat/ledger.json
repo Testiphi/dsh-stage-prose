@@ -1,5 +1,5 @@
 {
-  "pluginRelease": "1.0.3-rc.1",
+  "pluginRelease": "1.0.3",
   "dsh030WebValidation": {
     "checkedOn": "2026-12-13",
     "source": "Local tarball in isolated Web profiles with Chromium and scripted local SSE responses.",
