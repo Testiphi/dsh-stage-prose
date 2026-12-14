@@ -25,7 +25,7 @@ window.__ModuleLoader__.load({
     zh: {
       summary: '调整进度提醒、正文保留和提示词。', common: '常用设置', advanced: '高级设置',
       enabled: '静默提醒', enabledHint: '连续多步没有正文时提醒模型汇报进度。固定进度指导由插件持续提供。',
-      everySteps: '连续静默步数', everyStepsHint: '1–50，默认 6。数值越大，提醒越少。有正文时重新计数。',
+      everySteps: '连续静默步数', everyStepsHint: '默认 6（1–50）。连续静默时逐级提醒，90 秒可提前触发。有正文后冷却 60 秒。',
       retainProse: '完成后保留阶段正文', retainProseHint: '关闭时遵循原生折叠设置，插件默认完成后只保留最终回答。',
       coordinateTimeline: '与 Timeline 协同', coordinateTimelineHint: '支持的会话由 Timeline 负责维护提醒，避免两套提醒叠加。',
       debugLog: '调试日志', debugLogHint: '在插件数据目录记录挂载和提醒事件。',
@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({
     en: {
       summary: 'Configure progress reminders, retained prose, and prompts.', common: 'Common settings', advanced: 'Advanced settings',
       enabled: 'Silent-step reminders', enabledHint: 'Ask for progress after consecutive silent steps. Fixed narration guidance stays active.',
-      everySteps: 'Consecutive silent steps', everyStepsHint: '1–50, default 6. Each reminder asks for one new fact. Visible text resets the count.',
+      everySteps: 'Consecutive silent steps', everyStepsHint: '1–50, default 6. Reminders escalate during silence and can trigger after 90 seconds. Visible text starts a 60-second cooldown.',
       retainProse: 'Keep stage text after completion', retainProseHint: 'When off, native folding applies. The bundle defaults to keeping only the final answer.',
       coordinateTimeline: 'Coordinate with Timeline', coordinateTimelineHint: 'Let Timeline own maintenance reminders in supported sessions.',
       debugLog: 'Diagnostic log', debugLogHint: 'Record mount and reminder events in the plugin data directory.',

@@ -9,7 +9,7 @@ export const DEFAULTS = {
   ...PROGRESS_DEFAULTS,
   everySteps: 6,
   debugLog: false,
-  tailReminder: '汇报提醒：常规操作保持安静。进度最多一句，只写新结果或阻碍，不展开分析。最终答复按用户要求写。',
+  tailReminder: '汇报提醒：常规操作保持安静。进度最多一句，写新结果、阻碍或明确要求的当前进展，不展开分析。最终答复按用户要求写。',
 }
 
 export function isSubagent(session) {

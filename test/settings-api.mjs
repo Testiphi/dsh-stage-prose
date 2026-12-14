@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { openConfig } from '../core/config.js'
 import { createSettingsStore, installSettingsApi } from '../core/settings-api.js'
 
-test('compact DSH defaults apply to both old templates without rewriting files or overriding custom prompts', t => {
+test('compact DSH defaults apply to old templates without rewriting files or overriding custom prompts', t => {
   const directory = mkdtempSync(join(tmpdir(), 'stage-prose-upgrade-'))
   const original = process.env.DSH_HOME
   process.env.DSH_HOME = directory
@@ -24,7 +24,7 @@ test('compact DSH defaults apply to both old templates without rewriting files o
   assert.match(fresh.settings.tailReminder, /进度最多一句/)
   const settings = JSON.stringify({ schemaVersion: 2, everySteps: 3, reminderZh: '自定提醒' })
   writeFileSync(config.settingsPath, settings)
-  for (const ref of ['c41f335', '00f93a2']) {
+  for (const ref of ['c41f335', '00f93a2', '1.0.3']) {
     const legacy = '\uFEFF' + readFileSync(new URL('./fixtures/guidance-' + ref + '.md', import.meta.url), 'utf8').replace(/\r?\n/g, '\r\n')
     writeFileSync(config.guidancePath, legacy)
     const view = editor.read()

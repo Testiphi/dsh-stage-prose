@@ -98,7 +98,7 @@ try {
   check('reminder carries text', reminder.content[0].type === 'text' && reminder.content[0].text.includes('过程提醒'))
   check('Chinese reminder includes the output boundary', reminder.content[0].text.endsWith(PROGRESS_BOUNDARIES.zh))
   check('reminder is not the user kind', reminder.source.kind !== 'user')
-  check('counter resets after the reminder', (await preStep(1, 5)).messages.length === 0)
+  check('no repeat without another response', (await preStep(1, 5)).messages.length === 0)
 
   narrated()
   check('narrated step resets the counter', (await preStep(1, 6)).messages.length === 0)

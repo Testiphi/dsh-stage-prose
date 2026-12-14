@@ -1,6 +1,18 @@
 {
-  "pluginRelease": "1.0.3",
+  "pluginRelease": "1.0.4-dev.0",
+  "tieredWebValidation": {
+    "checkedOn": "2026-12-14",
+    "package": "1.0.4-dev.0",
+    "hosts": ["0.3.0-rc.1", "0.3.0-rc.2"],
+    "method": "Isolated Web profiles, Chromium, custom prompts and a local scripted fixture. The rc.1 run preceded the stock guidance revision.",
+    "observations": [
+      "With everySteps 2, the host logged levels 1 and 2 on requests 3 and 5. Six requests retained five tool results.",
+      "Live progress, completion folding, retention with ten hidden rows, configuration migration and settings checks passed without page errors."
+    ],
+    "limitations": "Level three and timer boundaries covered by simulated clocks. No Desktop or live model test."
+  },
   "dsh030WebValidation": {
+    "package": "1.0.3",
     "checkedOn": "2026-12-13",
     "source": "Local tarball in isolated Web profiles with Chromium and scripted local SSE responses.",
     "hosts": ["0.3.0-rc.1", "0.2.2-rc.5"],
@@ -176,8 +188,9 @@
       "The npm dsh-side-chat@0.1.2 client manifest targets the removed dsh-client-runtime. This run used the author's DSH 0.2-compatible v1.2.1 release instead."
     ]
   },
-  "declaredDshRange": ">=0.2.1-rc.3 <0.3.0-0 || 0.3.0-rc.1",
+  "declaredDshRange": ">=0.2.1-rc.3 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0",
   "checks": {
+    "0.3.0-rc.2": ["host compatibility evaluator", "isolated Web settings and tiered reminders"],
     "0.3.0-rc.1": ["host compatibility evaluator", "Chromium contract fixture", "isolated Web settings and session regression"],
     "0.2.1-rc.3": ["source review", "Chromium contract fixture", "isolated Web package install and host/client load", "rc.4 native settings Web regression"],
     "0.2.2-rc.1": ["shipped client review", "Chromium contract fixture", "isolated Web package install and host/client load", "isolated Web session regression from npm"],

@@ -36,14 +36,14 @@ const server=createServer(async(req,res)=>{
  const n=requests.length+1;
  requests.push({guidance:JSON.stringify(input.messages).includes('UI_GUIDANCE_20261127'),tail:JSON.stringify(input.messages).includes('UI_TAIL_20261127'),n,stage:JSON.stringify(input.messages).includes(reminder),timeline:JSON.stringify(input.messages).includes('Task progress checkpoint:'),toolResults:input.messages.filter(m=>m.role==='tool').length});
  console.log(JSON.stringify(requests.at(-1)));
- assert(n<=5);
- if(n===5)await finalGate;
+ assert(n<=6);
+ if(n===6)await finalGate;
  res.writeHead(200,{'Content-Type':'text/event-stream'});
  const send=(delta,finish_reason=null)=>res.write('data: '+JSON.stringify({id:'step-'+n,object:'chat.completion.chunk',created:1,model,choices:[{index:0,delta,finish_reason}]})+'\n\n');
  send({role:'assistant'});
- if(n<5){
+ if(n<6){
   send({reasoning_content:'Checking fixture '+n});
-  if(n===4)send({content:progress});
+  if(n===5)send({content:progress});
   send({tool_calls:[{index:0,id:'read-'+n,type:'function',function:{name:'read',arguments:JSON.stringify({file_path:'fixture.txt'})}}]});
   send({},'tool_calls');
  }else{send({content:final});send({},'stop');}
@@ -151,7 +151,7 @@ try{
  assert.equal(visibility,'hidden');
  const foldedVisibility=()=>page.locator('[data-chat-flow-kind="tool-call"],[data-chat-flow-kind="assistant-step"][data-chat-group-part="reasoning"]').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).contentVisibility));
  const foldedRows=await foldedVisibility();
- assert.equal(foldedRows.length,8);
+ assert.equal(foldedRows.length,10);
  assert(foldedRows.every(value=>value==='hidden'));
  // Exercise the actual stylesheet on the completed host DOM, including grouped reasoning.
  const retained=await page.addStyleTag({content:retentionCss});
@@ -162,9 +162,9 @@ try{
  await page.getByText(final,{exact:true}).waitFor({state:'visible'});
  const diag=await readFile(join(data,'diagnostics.log'),'utf8');
  result={migration:true,separateSaves:true,manualReload:true,conflictDraftPreserved:true,reloadPersistence:true,unauthorized:unauth.status,wrongOrigin:wrongOrigin.status,requests,liveProgress:true,retentionStyle:true,completedProgress:visibility,foldedRows,nudges:diag.match(/nudge session=/g)?.length??0,errors};
- assert.equal(requests.length,5);assert.deepEqual(requests.map(x=>x.toolResults),[0,1,2,3,4]);
- assert.deepEqual(requests.map(x=>x.stage),[false,false,true,true,true]);
- assert(requests.every(x=>x.guidance&&x.tail));assert.equal(result.nudges,1);assert.deepEqual(errors,[]);
+ assert.equal(requests.length,6);assert.deepEqual(requests.map(x=>x.toolResults),[0,1,2,3,4,5]);
+ assert.deepEqual(requests.map(x=>x.stage),[false,false,true,true,true,true]);
+ assert(requests.every(x=>x.guidance&&x.tail));assert.equal(result.nudges,2);assert.match(diag,/level=1 trigger=steps silent=2/);assert.match(diag,/level=2 trigger=steps silent=4/);assert.deepEqual(errors,[]);
  console.log('RESULT '+JSON.stringify(result));
 }catch(e){console.error(e.stack);if(page)console.error((await page.locator('body').ariaSnapshot()).slice(-5000));process.exitCode=1;}
 finally{

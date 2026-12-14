@@ -9,6 +9,17 @@ export const PROGRESS_DEFAULTS = Object.freeze({
   reminderEn: '(process reminder) For this step only, share one new result or blocker in at most 18 words. Otherwise continue silently. Resume work without narrating each step. This limit excludes the final answer.',
 })
 
+const escalated = {
+  zh: {
+    2: '（过程提醒）若任务未结束，请用一句话说明已完成的工作或当前阻碍，限 30 字。无需列计划。最终答复不限。',
+    3: '（过程提醒）若还要调用工具，请先用一句话说明当前正在核查什么或卡在哪里，限 30 字。没有结论就说明当前操作，不编造结果。若已完成直接给最终答复，篇幅不限。',
+  },
+  en: {
+    2: '(process reminder) If work remains, report completed work or a blocker in one sentence of at most 18 words. Final answers are unrestricted.',
+    3: '(process reminder) Before using another tool, state the current check or blocker in at most 18 words. Do not invent results. If done, answer directly without length limits.',
+  },
+}
+
 /** Interface language for the nudge: Chinese when the latest user text is Chinese. */
 export function detectLanguage(text) {
   if (typeof text !== 'string' || text.trim() === '') return 'zh'
@@ -27,23 +38,35 @@ export function detectLanguage(text) {
 /**
  * One instance per host. Use distinct IDs for concurrent execution streams.
  * @param {ProgressOptions} [defaults]
+ * @param {{tiered?: boolean, now?: () => number}} [policy]
  */
-export function createProgressMiddleware(defaults = {}) {
-  /** @type {Map<string, {silent: number, language: 'zh' | 'en'}>} */
+export function createProgressMiddleware(defaults = {}, { tiered = false, now = Date.now } = {}) {
+  function reset(state, reported = false) {
+    state.silent = 0
+    state.lastAtStep = 0
+    state.level = 0
+    state.since = now()
+    state.readyAt = reported && tiered ? state.since + 60_000 : state.since
+  }
+  /** @type {Map<string, {silent: number, lastAtStep: number, level: number, since: number, readyAt: number, language: 'zh' | 'en'}>} */
   const sessions = new Map()
 
   /** @param {string} id */
   function stateOf(id) {
     if (typeof id !== 'string' || !id.trim()) return
-    if (!sessions.has(id)) sessions.set(id, { silent: 0, language: 'zh' })
+    if (!sessions.has(id)) {
+      const state = { language: 'zh' }
+      reset(state)
+      sessions.set(id, state)
+    }
     return sessions.get(id)
   }
 
   return {
     /** Start a user task, keeping the language across turns. @param {string} id */
     startTurn(id) {
-      const state = sessions.get(id)
-      if (state) state.silent = 0
+      const state = stateOf(id)
+      if (state) reset(state)
     },
 
     /**
@@ -63,7 +86,9 @@ export function createProgressMiddleware(defaults = {}) {
     endStep(id, { hasVisibleText }) {
       if (typeof hasVisibleText !== 'boolean') return
       const state = stateOf(id)
-      if (state) state.silent = hasVisibleText ? 0 : state.silent + 1
+      if (!state) return
+      if (hasVisibleText) reset(state, true)
+      else state.silent++
     },
 
     /**
@@ -75,12 +100,25 @@ export function createProgressMiddleware(defaults = {}) {
       const state = sessions.get(id)
       if (!state || !(overrides.enabled ?? defaults.enabled ?? true)) return null
       const { everySteps, reminderZh, reminderEn } = { ...PROGRESS_DEFAULTS, ...defaults, ...overrides }
-      if (!Number.isSafeInteger(everySteps) || everySteps < 1 || state.silent < everySteps) return null
+      if (!Number.isSafeInteger(everySteps) || everySteps < 1 || state.silent === state.lastAtStep) return null
+      const time = now()
+      if (tiered && time < state.readyAt) return null
+      const timed = tiered && time - state.since >= 90_000
+      if (!timed && state.silent - state.lastAtStep < everySteps) return null
       const { language } = state
-      const text = language === 'en' ? reminderEn : reminderZh
+      let text = language === 'en' ? reminderEn : reminderZh
       if (typeof text !== 'string' || !text.trim()) return null
-      state.silent = 0
-      return { language, instruction: `${text}\n\n${PROGRESS_BOUNDARIES[language]}` }
+      if (!tiered) {
+        state.silent = 0
+      } else {
+        state.level = Math.min(3, Math.max(state.level + 1, Math.floor(state.silent / everySteps), timed ? 2 : 1))
+        state.lastAtStep = state.silent
+        state.since = time
+        const stock = language === 'zh' ? PROGRESS_DEFAULTS.reminderZh : PROGRESS_DEFAULTS.reminderEn
+        if (text === stock && state.level > 1) text = escalated[language][state.level]
+      }
+      const details = tiered ? { level: state.level, trigger: timed ? 'time' : 'steps', silent: state.silent } : {}
+      return { ...details, language, instruction: `${text}\n\n${PROGRESS_BOUNDARIES[language]}` }
     },
 
     /** @param {string} id */

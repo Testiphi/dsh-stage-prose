@@ -83,7 +83,7 @@ export function apply(ctx) {
     },
   }), 'stage-prose.tail()')
 
-  const progress = createProgressMiddleware()
+  const progress = createProgressMiddleware({}, { tiered: true })
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     const id = sessionKey(session)
@@ -116,7 +116,7 @@ export function apply(ctx) {
     const reminder = progress.beforeStep(sessionKey(session), current)
     if (!reminder) return decision
     const message = reminderMessage(reminder.instruction)
-    log(`nudge session=${sessionKey(session).slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${reminder.language}`)
+    log(`nudge session=${sessionKey(session).slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${reminder.language} level=${reminder.level} trigger=${reminder.trigger} silent=${reminder.silent}`)
     return { ...decision, messages: [...decision.messages, message] }
   }, { prepend: true }), 'stage-prose.nudge')
 

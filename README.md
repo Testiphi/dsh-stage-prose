@@ -39,6 +39,8 @@ Stage Prose prompts DSH models to give brief updates between tool operations, fo
 
 By default, stage text folds with reasoning and tool calls when the turn completes, leaving the final answer visible. Set `retainProse: true` to keep stage text visible after completion.
 
+**1.0.4 development build (unreleased)** Built-in reminders escalate every N silent responses (default 6, 12, 18), then stay at level three. Custom wording is preserved. After 90 seconds from turn start, visible text or the last reminder, a new silent response allows at least level two on the next normal request. Visible text resets escalation and starts a 60-second cooldown. No extra requests are made.
+
 ### Installation
 
 Version 1.0.3 supports **DSH 0.3.0-rc.1** and the existing 0.2 range. Web regressions passed on 0.3.0-rc.1 and 0.2.2-rc.5.

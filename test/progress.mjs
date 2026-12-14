@@ -74,3 +74,54 @@ test('missing identity, unknown visibility and invalid thresholds cannot trigger
   for (const everySteps of [0, -1, 0.5, NaN]) assert.equal(p.beforeStep('a', { everySteps }), null)
   assert.ok(p.beforeStep('a'))
 })
+
+test('DSH escalates across ignored reminders and caps at level three', () => {
+  for (const everySteps of [3, 6]) {
+    const p = createProgressMiddleware({ everySteps }, { tiered: true, now: () => 0 })
+    p.startTurn('a')
+    for (let i = 1; i <= 4 * everySteps; i++) {
+      p.endStep('a', silent)
+      const result = p.beforeStep('a')
+      if (i % everySteps) assert.equal(result, null)
+      else {
+        assert.equal(result.level, Math.min(3, i / everySteps))
+        assert.equal(result.silent, i)
+        assert.equal(result.trigger, 'steps')
+        if (result.level === 3) assert.match(result.instruction, /若还要调用工具/)
+        assert.equal(p.beforeStep('a'), null)
+      }
+    }
+  }
+})
+
+test('time fallback requires a new response and respects suppression and cooldown', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 6 }, { tiered: true, now: () => ms })
+  p.startTurn('a')
+  p.userMessage('a', 'Continue')
+  ms = 90_000
+  assert.equal(p.beforeStep('a'), null)
+  p.endStep('a', silent)
+  assert.equal(p.beforeStep('a', { enabled: false }), null)
+  const first = p.beforeStep('a')
+  assert.equal(first.trigger, 'time')
+  assert.equal(first.level, 2)
+  assert.match(first.instruction, /If work remains/)
+  ms += 90_000
+  assert.equal(p.beforeStep('a'), null)
+  p.endStep('a', silent)
+  assert.equal(p.beforeStep('a').level, 3)
+  p.endStep('a', { hasVisibleText: true })
+  for (let i = 0; i < 6; i++) p.endStep('a', silent)
+  ms += 59_999
+  assert.equal(p.beforeStep('a'), null)
+  ms++
+  assert.equal(p.beforeStep('a').level, 1)
+  p.startTurn('a')
+  p.endStep('a', silent)
+  ms += 89_999
+  assert.equal(p.beforeStep('a'), null)
+  ms++
+  const custom = p.beforeStep('a', { reminderEn: 'Custom' })
+  assert.equal(custom.instruction, 'Custom\n\n' + PROGRESS_BOUNDARIES.en)
+})

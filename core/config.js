@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { DEFAULTS } from './narration.js'
 
 const defaults = new URL('../defaults/', import.meta.url)
-// The two shipped guidance.md templates (c41f335 and 00f93a2). Keep user files intact.
+// Previously shipped guidance.md templates. Keep user files intact.
 const legacyGuidance = new Set([
+  '8a3eb2b63c7cbe00dc6aca1127574dbefd719f0780a4a065b9526fc1eab35573',
   'a457585119ddc95e1b0c801d3fe83ea0b900fce93709f0537782437542f92bd8',
   'f5ef610a64ada59a630a95b19ad3a91075b083eece40c45aae43194b29743840',
 ])
