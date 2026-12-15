@@ -39,28 +39,28 @@ Stage Prose prompts DSH models to give brief updates between tool operations, fo
 
 By default, stage text folds with reasoning and tool calls when the turn completes, leaving the final answer visible. Set `retainProse: true` to keep stage text visible after completion.
 
-**1.0.4-rc.3 (local candidate for DSH 0.3.0-rc.1 and rc.2, unpublished)** Built-in reminders escalate every N silent responses (default 6, 12, 18), then stay at level three. Custom wording is preserved. By default, after 90 seconds from turn start, visible text or the last level two or three reminder, a new silent response allows at least level two on the next normal request. Visible text resets escalation and starts a cooldown (default 60 seconds). No extra requests are made.
+**1.0.4** Built-in reminders escalate every N silent responses (default 6, 12, 18), then stay at level three. Custom wording is preserved. By default, after 90 seconds from turn start, visible text or the last level two or three reminder, a new silent response allows at least level two on the next normal request. Visible text resets escalation and starts a cooldown (default 60 seconds). No extra requests are made.
 
 ### Installation
 
-For DSH 0.3.0-rc.2 use the candidate tarball below. Published version 1.0.3 supports **DSH 0.3.0-rc.1** and the existing 0.2 range. Web regressions passed on 0.3.0-rc.1 and 0.2.2-rc.5.
+1.0.4 supports DSH 0.3.x starting at 0.3.0-rc.1 and preserves the existing 0.2 range. Web regressions passed on 0.3.0-rc.2, 0.3.0-rc.1 and 0.2.2-rc.5.
 
 **Web via npm.** Install the stable version into the Web profile, then restart the Web host.
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@1.0.3 --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.4 --save-exact
 ```
 
-The command pins 1.0.3. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
+The command pins 1.0.4. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
 
 **Tarball.**
 
-Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.4-rc.3.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.4-rc.3.tgz`.
+Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.4.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.4.tgz`.
 
 **Desktop.** Open DeepSeek Harness Desktop once to initialize its profile, then fully quit it from the application menu. Use the app's bundled CLI. Register it via **Manage dsh Command…** and open a new terminal, or invoke `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows) directly from the installation directory. The npm-installed DSH CLI cannot manage the desktop profile.
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.4-rc.3.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.4.tgz" --save-exact
 ```
 
 Reopen Desktop after installation. Keep the tarball at a stable path for future installs from the profile's saved dependency.

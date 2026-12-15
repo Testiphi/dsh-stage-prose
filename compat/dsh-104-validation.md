@@ -28,3 +28,9 @@ With STAGE_TEST_SLOW=1 on 0.3.0-rc.2, two 46-second local streams straddled the 
 ## 1.0.4-rc.3 timing editor
 
 The final tarball (SHA-256 4A301FE67038CCF0A03A1129427BB10E8C5850E47D69ED95B40232654A213D17) passed isolated Web tests on 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.2. The suite opened the Settings section and the plugin editor, verified migration with a seven-step interval, preview and reset, out-of-range cooldown rejection, and persistence of a 75-second fallback and 35-second cooldown. All 26 offline tests passed. The slow-stream test also passed on 0.3.0-rc.2 before adding the second navigation entry.
+
+## 1.0.4 release tarball, 2026-12-15
+
+Desktop 0.3.0-rc.1 loaded the local release tarball. Changing the threshold from 3 to 4 in Settings appeared in Plugins. Restoring 3 produced the 3/6/9 preview and persisted to disk. Custom guidance was unchanged. Flash 1214 High read all 18 linked records in order. Reminders at steps 4 and 7 yielded one visible update at step 7, folded on completion. The final response at step 19 identified all three holds and the correct maximum. The same tarball passed the isolated Web slow-stream regression on 0.3.0-rc.2.
+
+SHA-256 51B5E4B9665CA2035B84E3AA8BC01321C96ADB3A6C3CB3320180B5660E271FC0

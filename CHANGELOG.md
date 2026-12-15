@@ -1,11 +1,11 @@
 # Changelog
 
-## 1.0.4-rc.3 (unreleased)
+## 1.0.4
 
 - Add a timing preview, a reset action and configurable fallback and cooldown seconds to the bilingual settings page.
 - Escalate built-in DSH reminders after N, 2N and 3N silent responses. Preserve custom reminder text.
 - Keep the original deadline after a soft nudge. Check a 90-second fallback before the next eligible step and pause reminders for 60 seconds after visible text.
-- Extend the development host range through the 0.3 series.
+- Extend the host range through the 0.3 series.
 
 ## 1.0.3
 
