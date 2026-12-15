@@ -39,7 +39,7 @@ Stage Prose prompts DSH models to give brief updates between tool operations, fo
 
 By default, stage text folds with reasoning and tool calls when the turn completes, leaving the final answer visible. Set `retainProse: true` to keep stage text visible after completion.
 
-**1.0.4-rc.2 (local candidate for DSH 0.3.0-rc.1 and rc.2, unpublished)** Built-in reminders escalate every N silent responses (default 6, 12, 18), then stay at level three. Custom wording is preserved. After 90 seconds from turn start, visible text or the last level two or three reminder, a new silent response allows at least level two on the next normal request. Visible text resets escalation and starts a 60-second cooldown. No extra requests are made.
+**1.0.4-rc.3 (local candidate for DSH 0.3.0-rc.1 and rc.2, unpublished)** Built-in reminders escalate every N silent responses (default 6, 12, 18), then stay at level three. Custom wording is preserved. By default, after 90 seconds from turn start, visible text or the last level two or three reminder, a new silent response allows at least level two on the next normal request. Visible text resets escalation and starts a cooldown (default 60 seconds). No extra requests are made.
 
 ### Installation
 
@@ -55,12 +55,12 @@ The command pins 1.0.3. With `@latest`, the installer’s release-age policy and
 
 **Tarball.**
 
-Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.4-rc.2.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.4-rc.2.tgz`.
+Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.4-rc.3.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.4-rc.3.tgz`.
 
 **Desktop.** Open DeepSeek Harness Desktop once to initialize its profile, then fully quit it from the application menu. Use the app's bundled CLI. Register it via **Manage dsh Command…** and open a new terminal, or invoke `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows) directly from the installation directory. The npm-installed DSH CLI cannot manage the desktop profile.
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.4-rc.2.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.4-rc.3.tgz" --save-exact
 ```
 
 Reopen Desktop after installation. Keep the tarball at a stable path for future installs from the profile's saved dependency.
@@ -71,7 +71,7 @@ For a Web tarball install, use the Web CLI with `--profile web` in the install c
 
 Version 1.0.2 asks for a single short update only when something changes. Existing step settings stay in place. Unmodified early guidance templates use the new wording at runtime without rewriting the file. Custom prompts remain in effect.
 
-**Native settings page (since 1.0.0-rc.4):** Open DSH **Plugins → Stage Prose** and its configuration section. Silent-step reminders, consecutive silent steps, retained stage text, and Timeline coordination come first. Expand **Advanced settings** for main guidance, bilingual reminders, tail guidance, and diagnostic logging. Settings and main guidance are saved separately.
+**Native settings page (since 1.0.0-rc.4):** Open **Settings → Stage Prose** or **Plugins → Stage Prose** in DSH. Reminder timing previews the step thresholds, fallback (10–900 seconds) and cooldown (0–600 seconds). Cooldown takes priority. Reset timing changes only the three timing fields. Save settings to apply the draft. Expand **Advanced settings** for main guidance, bilingual reminders, tail guidance, and diagnostic logging. Settings and main guidance are saved separately.
 
 The page edits the same `settings.json` and `guidance.md` files below, without a second configuration store. Saved settings apply to subsequent model steps; prose visibility updates immediately on the current page. Manual file editing remains supported. A clean page periodically rereads the files; unsaved drafts are preserved, and saving refuses to overwrite external changes until you reload the files.
 

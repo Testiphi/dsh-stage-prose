@@ -3,8 +3,21 @@ export const PROGRESS_BOUNDARIES = Object.freeze({
   en: 'Report only actions, findings, and results of the current task. Do not repeat system or developer instructions, role declarations, or internal reminders. After context recovery, continue the current task directly.',
 })
 
+export const TIME_POLICY_BOUNDS = Object.freeze({
+  cooldownSeconds: Object.freeze({ min: 0, max: 600 }),
+  fallbackSeconds: Object.freeze({ min: 10, max: 900 }),
+})
+
+export function validSeconds(key, value) {
+  if (!Object.hasOwn(TIME_POLICY_BOUNDS, key)) return false
+  const { min, max } = TIME_POLICY_BOUNDS[key]
+  return Number.isInteger(value) && value >= min && value <= max
+}
+
 export const PROGRESS_DEFAULTS = Object.freeze({
   everySteps: 3,
+  cooldownSeconds: 60,
+  fallbackSeconds: 90,
   reminderZh: '（过程提醒）仅本次有效。若有值得告知的新结果或阻碍，用一句话说清，限 30 字。没有新信息就继续执行。后续无需逐步汇报，最终答复不受此限。',
   reminderEn: '(process reminder) For this step only, share one new result or blocker in at most 18 words. Otherwise continue silently. Resume work without narrating each step. This limit excludes the final answer.',
 })
@@ -31,6 +44,8 @@ export function detectLanguage(text) {
  * @typedef {object} ProgressOptions
  * @property {boolean} [enabled]
  * @property {number} [everySteps]
+ * @property {number} [cooldownSeconds]
+ * @property {number} [fallbackSeconds]
  * @property {string} [reminderZh]
  * @property {string} [reminderEn]
  */
@@ -46,9 +61,9 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
     state.lastAtStep = 0
     state.level = 0
     state.since = now()
-    state.readyAt = reported && tiered ? state.since + 60_000 : state.since
+    state.cooldownAt = reported ? state.since : null
   }
-  /** @type {Map<string, {silent: number, lastAtStep: number, level: number, since: number, readyAt: number, language: 'zh' | 'en'}>} */
+  /** @type {Map<string, {silent: number, lastAtStep: number, level: number, since: number, cooldownAt: number | null, language: 'zh' | 'en'}>} */
   const sessions = new Map()
 
   /** @param {string} id */
@@ -99,11 +114,13 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
     beforeStep(id, overrides = {}) {
       const state = sessions.get(id)
       if (!state || !(overrides.enabled ?? defaults.enabled ?? true)) return null
-      const { everySteps, reminderZh, reminderEn } = { ...PROGRESS_DEFAULTS, ...defaults, ...overrides }
+      const { everySteps, reminderZh, reminderEn, cooldownSeconds, fallbackSeconds } = { ...PROGRESS_DEFAULTS, ...defaults, ...overrides }
       if (!Number.isSafeInteger(everySteps) || everySteps < 1 || state.silent === state.lastAtStep) return null
+      const cooldownMs = (validSeconds('cooldownSeconds', cooldownSeconds) ? cooldownSeconds : PROGRESS_DEFAULTS.cooldownSeconds) * 1000
+      const fallbackMs = (validSeconds('fallbackSeconds', fallbackSeconds) ? fallbackSeconds : PROGRESS_DEFAULTS.fallbackSeconds) * 1000
       const time = now()
-      if (tiered && time < state.readyAt) return null
-      const timed = tiered && time - state.since >= 90_000
+      if (tiered && state.cooldownAt !== null && time - state.cooldownAt < cooldownMs) return null
+      const timed = tiered && time - state.since >= fallbackMs
       if (!timed && state.silent - state.lastAtStep < everySteps) return null
       const { language } = state
       let text = language === 'en' ? reminderEn : reminderZh
@@ -113,7 +130,8 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       } else {
         state.level = Math.min(3, Math.max(state.level + 1, Math.floor(state.silent / everySteps), timed ? 2 : 1))
         state.lastAtStep = state.silent
-        // A soft invitation can be ignored. Keep the first explicit deadline intact.
+        // A level-1 reminder is optional and must not postpone the first explicit
+        // deadline; level 2+ reminders open a new time window.
         if (state.level >= 2) state.since = time
         const stock = language === 'zh' ? PROGRESS_DEFAULTS.reminderZh : PROGRESS_DEFAULTS.reminderEn
         if (text === stock && state.level > 1) text = escalated[language][state.level]
@@ -128,4 +146,3 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
     },
   }
 }
-

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULTS } from './narration.js'
+import { TIME_POLICY_BOUNDS, validSeconds } from './progress.js'
 
 const defaults = new URL('../defaults/', import.meta.url)
 // Previously shipped guidance.md templates. Keep user files intact.
@@ -51,6 +52,9 @@ export function settingsFrom(parsed) {
   }
   if (Number.isInteger(parsed.everySteps) && parsed.everySteps >= 1 && parsed.everySteps <= 50) {
     settings.everySteps = parsed.everySteps
+  }
+  for (const key of Object.keys(TIME_POLICY_BOUNDS)) {
+    if (validSeconds(key, parsed[key])) settings[key] = parsed[key]
   }
   for (const key of ['tailReminder', 'reminderZh', 'reminderEn']) {
     if (typeof parsed[key] === 'string' && parsed[key].trim()) settings[key] = parsed[key]

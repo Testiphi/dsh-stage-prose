@@ -25,7 +25,9 @@ window.__ModuleLoader__.load({
           return () => retentionStyle?.remove()
         }, 'stage-prose.styles')
         ctx.inject?.(['slots', 'locale', 'connection', 'configForms'], scope => {
-          (${installSettingsPage.toString()})(scope, require('react'), applyRetention, ${JSON.stringify(lf(readFileSync(new URL('../client/settings.css', import.meta.url), 'utf8')))})
+          let Switch
+          try { Switch = require('@deepseek-ai/dsh-client-ui-primitives/client').Switch } catch { /* Older clients use a checkbox. */ }
+          (${installSettingsPage.toString()})(scope, require('react'), Switch, applyRetention, ${JSON.stringify(lf(readFileSync(new URL('../client/settings.css', import.meta.url), 'utf8')))})
         })
       },
     }

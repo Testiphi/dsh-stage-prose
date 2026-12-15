@@ -19,6 +19,11 @@ test('compact DSH defaults apply to old templates without rewriting files or ove
   const editor = createSettingsStore(config)
   const fresh = editor.read()
   assert.equal(fresh.settings.everySteps, 6)
+  assert.equal(fresh.settings.cooldownSeconds, 60)
+  assert.equal(fresh.settings.fallbackSeconds, 90)
+  const defaults = JSON.parse(readFileSync(new URL('../defaults/settings.json', import.meta.url), 'utf8'))
+  assert.equal(defaults.cooldownSeconds, 60)
+  assert.equal(defaults.fallbackSeconds, 90)
   assert.match(fresh.settings.reminderZh, /仅本次有效.*30 字/)
   assert.match(fresh.settings.reminderEn, /this step only.*18 words/)
   assert.match(fresh.settings.tailReminder, /进度最多一句/)
@@ -112,4 +117,96 @@ test('configuration API registers exact owner-only Connection routes and validat
   assert.equal(body.type, 'server-response')
   assert.equal(body.result.ok, false)
   assert.equal(body.result.error.code, 'IO_ERROR')
+})
+
+test('time policy fields validate on save, preserve legacy and unknown fields, and fall back separately on disk', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'stage-prose-time-editor-'))
+  const originalHome = process.env.DSH_HOME
+  process.env.DSH_HOME = directory
+  t.after(() => {
+    if (originalHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = originalHome
+    rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
+  })
+  const config = openConfig()
+  const editor = createSettingsStore(config)
+  const original = '{"schemaVersion":1,"everySteps":4,"cooldownSeconds":30,"fallbackSeconds":120,"custom":"preserve"}'
+  writeFileSync(config.settingsPath, original)
+  let state = editor.read()
+  assert.equal(state.settings.everySteps, 4)
+  assert.equal(state.settings.cooldownSeconds, 30)
+  assert.equal(state.settings.fallbackSeconds, 120)
+  state = editor.saveSettings({ revision: state.settingsRevision, patch: { cooldownSeconds: 0, fallbackSeconds: 10 } })
+  assert.equal(state.settings.cooldownSeconds, 0)
+  assert.equal(state.settings.fallbackSeconds, 10)
+  assert.equal(config.readSettings().cooldownSeconds, 0)
+  assert.equal(config.readSettings().fallbackSeconds, 10)
+  let saved = JSON.parse(readFileSync(config.settingsPath, 'utf8'))
+  assert.equal(saved.schemaVersion, 2)
+  assert.equal(saved.everySteps, 4)
+  assert.equal(saved.cooldownSeconds, 0)
+  assert.equal(saved.fallbackSeconds, 10)
+  assert.equal(saved.custom, 'preserve')
+  state = editor.saveSettings({ revision: state.settingsRevision, patch: { cooldownSeconds: 600, fallbackSeconds: 900 } })
+  assert.equal(state.settings.cooldownSeconds, 600)
+  assert.equal(state.settings.fallbackSeconds, 900)
+  saved = JSON.parse(readFileSync(config.settingsPath, 'utf8'))
+  assert.equal(saved.custom, 'preserve')
+  const before = readFileSync(config.settingsPath, 'utf8')
+  for (const patch of [
+    { cooldownSeconds: -1 }, { cooldownSeconds: 601 }, { cooldownSeconds: 12.5 }, { cooldownSeconds: '30' }, { cooldownSeconds: null }, { cooldownSeconds: NaN },
+    { fallbackSeconds: 9 }, { fallbackSeconds: 901 }, { fallbackSeconds: 90.5 }, { fallbackSeconds: '90' }, { fallbackSeconds: null }, { fallbackSeconds: Infinity },
+  ]) {
+    assert.throws(() => editor.saveSettings({ revision: state.settingsRevision, patch }), { code: 'INVALID_INPUT' })
+    assert.equal(readFileSync(config.settingsPath, 'utf8'), before)
+  }
+  const dirty = JSON.stringify({ schemaVersion: 2, cooldownSeconds: 601, fallbackSeconds: 45, custom: 'keep-dirty' })
+  writeFileSync(config.settingsPath, dirty)
+  const view = editor.read()
+  assert.equal(view.settings.cooldownSeconds, 60)
+  assert.equal(view.settings.fallbackSeconds, 45)
+  assert.equal(readFileSync(config.settingsPath, 'utf8'), dirty)
+})
+
+test('settings API validates time policy patches with existing INVALID_INPUT errors', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'stage-prose-time-api-'))
+  const originalHome = process.env.DSH_HOME
+  process.env.DSH_HOME = directory
+  t.after(() => {
+    if (originalHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = originalHome
+    rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
+  })
+  const config = openConfig()
+  const routes = []
+  installSettingsApi({ inject(names, run) {
+    assert.deepEqual(names, ['connection'])
+    run({ connection: { fetch: { register: route => routes.push(route) } } })
+  } }, config)
+  const route = routes.find(item => item.path === '/api/dsh-stage-prose/save-settings')
+  assert.ok(route)
+  const call = async payload => {
+    const response = await route.fetch(new Request('http://localhost' + route.path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'r1', method: 'dsh-stage-prose/save-settings', payload }),
+    }))
+    return response.json()
+  }
+  const state = createSettingsStore(config).read()
+  assert.equal(state.settings.cooldownSeconds, 60)
+  assert.equal(state.settings.fallbackSeconds, 90)
+  for (const patch of [{ cooldownSeconds: 601 }, { fallbackSeconds: 9 }, { cooldownSeconds: '60' }, { fallbackSeconds: 10.5 }]) {
+    const body = await call({ revision: state.settingsRevision, patch })
+    assert.equal(body.type, 'server-response')
+    assert.equal(body.rpcId, 'r1')
+    assert.equal(body.result.ok, false)
+    assert.equal(body.result.error.code, 'INVALID_INPUT')
+  }
+  const saved = await call({ revision: state.settingsRevision, patch: { cooldownSeconds: 300, fallbackSeconds: 600 } })
+  assert.equal(saved.result.ok, true)
+  assert.equal(saved.result.value.settings.cooldownSeconds, 300)
+  assert.equal(saved.result.value.settings.fallbackSeconds, 600)
+  assert.equal(config.readSettings().cooldownSeconds, 300)
+  assert.equal(config.readSettings().fallbackSeconds, 600)
 })

@@ -178,3 +178,162 @@ test('a soft nudge cannot postpone the explicit deadline, but a firm one renews 
   p.endStep('task', silent)
   assert.equal(p.beforeStep('task'), null)
 })
+
+test('configured fallbackSeconds and cooldownSeconds use the simulated clock', () => {
+  let ms = 1_000
+  const timed = createProgressMiddleware({ everySteps: 10, fallbackSeconds: 15, cooldownSeconds: 45 }, { tiered: true, now: () => ms })
+  timed.startTurn('a')
+  timed.endStep('a', silent)
+  ms = 1_000 + 14_999
+  assert.equal(timed.beforeStep('a'), null)
+  ms = 1_000 + 15_000
+  const fallback = timed.beforeStep('a')
+  assert.equal(fallback.trigger, 'time')
+  assert.equal(fallback.level, 2)
+  assert.equal(fallback.silent, 1)
+
+  let clock = 0
+  const cooled = createProgressMiddleware({ everySteps: 6, cooldownSeconds: 45, fallbackSeconds: 900 }, { tiered: true, now: () => clock })
+  cooled.startTurn('b')
+  cooled.endStep('b', { hasVisibleText: true })
+  for (let i = 0; i < 9; i++) cooled.endStep('b', silent)
+  clock = 44_999
+  assert.equal(cooled.beforeStep('b'), null)
+  clock = 45_000
+  const bySteps = cooled.beforeStep('b')
+  assert.equal(bySteps.trigger, 'steps')
+  assert.equal(bySteps.level, 1)
+
+  let zeroClock = 0
+  const zero = createProgressMiddleware({ everySteps: 1, cooldownSeconds: 0, fallbackSeconds: 900 }, { tiered: true, now: () => zeroClock })
+  zero.startTurn('c')
+  zero.endStep('c', { hasVisibleText: true })
+  zero.endStep('c', silent)
+  const immediate = zero.beforeStep('c')
+  assert.equal(immediate.trigger, 'steps')
+  assert.equal(immediate.level, 1)
+})
+
+test('hot-updated cooldown and fallback thresholds apply to the current silent cycle', () => {
+  let ms = 100_000
+  const timed = createProgressMiddleware({ everySteps: 6, cooldownSeconds: 60, fallbackSeconds: 90 }, { tiered: true, now: () => ms })
+  timed.startTurn('a')
+  timed.endStep('a', silent)
+  ms = 150_000
+  assert.equal(timed.beforeStep('a'), null)
+  const lowered = timed.beforeStep('a', { fallbackSeconds: 40 })
+  assert.equal(lowered.trigger, 'time')
+  assert.equal(lowered.level, 2)
+
+  timed.startTurn('b')
+  timed.endStep('b', silent)
+  ms = 250_000
+  assert.equal(timed.beforeStep('b', { fallbackSeconds: 120 }), null)
+  assert.equal(timed.beforeStep('b', { fallbackSeconds: 40 }).trigger, 'time')
+
+  let clock = 0
+  const cooled = createProgressMiddleware({ everySteps: 6, cooldownSeconds: 60, fallbackSeconds: 900 }, { tiered: true, now: () => clock })
+  cooled.startTurn('c')
+  cooled.endStep('c', { hasVisibleText: true })
+  for (let i = 0; i < 6; i++) cooled.endStep('c', silent)
+  clock = 30_000
+  assert.equal(cooled.beforeStep('c'), null)
+  assert.equal(cooled.beforeStep('c', { cooldownSeconds: 30 }).trigger, 'steps')
+
+  cooled.startTurn('d')
+  cooled.endStep('d', { hasVisibleText: true })
+  for (let i = 0; i < 6; i++) cooled.endStep('d', silent)
+  clock = 30_000 + 119_999
+  assert.equal(cooled.beforeStep('d', { cooldownSeconds: 120 }), null)
+  clock = 30_000 + 120_000
+  assert.equal(cooled.beforeStep('d', { cooldownSeconds: 120 }).trigger, 'steps')
+})
+
+test('concurrent sessions keep independent time-policy state', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 4, cooldownSeconds: 30, fallbackSeconds: 60 }, { tiered: true, now: () => ms })
+  p.startTurn('a')
+  p.startTurn('b')
+  p.userMessage('a', 'Continue')
+  p.userMessage('b', '继续')
+  p.endStep('a', { hasVisibleText: true })
+  p.endStep('a', silent)
+  for (let i = 0; i < 4; i++) p.endStep('b', silent)
+  ms = 30_000
+  assert.equal(p.beforeStep('a'), null)
+  const bFirst = p.beforeStep('b')
+  assert.equal(bFirst.language, 'zh')
+  assert.equal(bFirst.trigger, 'steps')
+  assert.equal(bFirst.level, 1)
+  p.endStep('b', silent)
+  ms = 60_000
+  const aFirst = p.beforeStep('a')
+  assert.equal(aFirst.language, 'en')
+  assert.equal(aFirst.trigger, 'time')
+  assert.equal(aFirst.level, 2)
+  const bSecond = p.beforeStep('b')
+  assert.equal(bSecond.trigger, 'time')
+  assert.equal(bSecond.level, 2)
+  p.dispose('a')
+  p.endStep('a', silent)
+  assert.equal(p.beforeStep('a'), null)
+  assert.equal(p.beforeStep('b'), null)
+})
+
+test('time fallback takes precedence when time and steps trigger together', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 2, cooldownSeconds: 0, fallbackSeconds: 10 }, { tiered: true, now: () => ms })
+  p.startTurn('a')
+  p.endStep('a', silent)
+  p.endStep('a', silent)
+  ms = 10_000
+  const both = p.beforeStep('a')
+  assert.equal(both.trigger, 'time')
+  assert.equal(both.level, 2)
+  assert.equal(both.silent, 2)
+
+  p.startTurn('b')
+  for (let i = 0; i < 6; i++) p.endStep('b', silent)
+  ms = 20_000
+  const high = p.beforeStep('b')
+  assert.equal(high.trigger, 'time')
+  assert.equal(high.level, 3)
+  assert.equal(high.silent, 6)
+
+  p.startTurn('c')
+  p.endStep('c', silent)
+  p.endStep('c', silent)
+  ms = 29_999
+  const stepsOnly = p.beforeStep('c')
+  assert.equal(stepsOnly.trigger, 'steps')
+  assert.equal(stepsOnly.level, 1)
+})
+
+test('non-tiered reminders ignore time thresholds and keep custom wording', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 2, cooldownSeconds: 0, fallbackSeconds: 10 }, { now: () => ms })
+  p.startTurn('a')
+  p.endStep('a', { hasVisibleText: true })
+  p.endStep('a', silent)
+  ms = 10_000
+  assert.equal(p.beforeStep('a'), null)
+  p.endStep('a', silent)
+  ms = 20_000
+  const result = p.beforeStep('a', { reminderZh: '自定义进度' })
+  assert.deepEqual(Object.keys(result).sort(), ['instruction', 'language'])
+  assert.equal(result.instruction, '自定义进度\n\n' + PROGRESS_BOUNDARIES.zh)
+  assert.equal(p.beforeStep('a'), null)
+})
+
+test('invalid time overrides fall back to built-in defaults per field', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 6, fallbackSeconds: 30, cooldownSeconds: 30 }, { tiered: true, now: () => ms })
+  p.startTurn('a')
+  p.endStep('a', silent)
+  ms = 59_999
+  assert.equal(p.beforeStep('a', { fallbackSeconds: -1, cooldownSeconds: 'bad' }), null)
+  ms = 90_000
+  const fallback = p.beforeStep('a', { fallbackSeconds: NaN, cooldownSeconds: undefined })
+  assert.equal(fallback.trigger, 'time')
+  assert.equal(fallback.level, 2)
+})

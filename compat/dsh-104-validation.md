@@ -24,3 +24,7 @@ DA322D85AEAF1B6E3D1DC0E302F481B2D0545F5D38B3B90BF429DC4C85065948
 The 1.0.4-rc.2 tarball passed the normal isolated Web suite on 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.2. Each run checked migration, settings, access control, injected guidance, two nudges, five retained tool results, live progress and completed-turn folding with zero page errors.
 
 With STAGE_TEST_SLOW=1 on 0.3.0-rc.2, two 46-second local streams straddled the first nudge. Step 3 received level one after two silent responses. Step 4 received level two by time after three silent responses, before the next step threshold. The scenario completed with exactly two reminders and six requests.
+
+## 1.0.4-rc.3 timing editor
+
+The final tarball (SHA-256 4A301FE67038CCF0A03A1129427BB10E8C5850E47D69ED95B40232654A213D17) passed isolated Web tests on 0.2.2-rc.5, 0.3.0-rc.1 and 0.3.0-rc.2. The suite opened the Settings section and the plugin editor, verified migration with a seven-step interval, preview and reset, out-of-range cooldown rejection, and persistence of a 75-second fallback and 35-second cooldown. All 26 offline tests passed. The slow-stream test also passed on 0.3.0-rc.2 before adding the second navigation entry.

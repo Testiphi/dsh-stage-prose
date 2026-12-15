@@ -4,5 +4,7 @@
   "retainProse": false,
   "coordinateTimeline": true,
   "everySteps": 6,
+  "cooldownSeconds": 60,
+  "fallbackSeconds": 90,
   "debugLog": false
 }

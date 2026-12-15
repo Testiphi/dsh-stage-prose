@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { effectiveGuidance, settingsFrom } from './config.js'
 import { DEFAULTS } from './narration.js'
+import { TIME_POLICY_BOUNDS, validSeconds } from './progress.js'
 
 class SettingsError extends Error {
   constructor(code, message) {
@@ -83,6 +84,10 @@ export function createSettingsStore(config, status = () => ({})) {
       }
       if (key === 'everySteps' && (!Number.isInteger(value) || value < 1 || value > 50)) {
         throw new SettingsError('INVALID_INPUT', 'everySteps must be an integer from 1 to 50.')
+      }
+      if (Object.hasOwn(TIME_POLICY_BOUNDS, key) && !validSeconds(key, value)) {
+        const { min, max } = TIME_POLICY_BOUNDS[key]
+        throw new SettingsError('INVALID_INPUT', `${key} must be an integer from ${min} to ${max}.`)
       }
       if (typeof value === 'string' && !value.trim()) delete document[key]
       else document[key] = value

@@ -1,5 +1,6 @@
 {
-  "pluginRelease": "1.0.4-rc.2",
+  "pluginRelease": "1.0.4-rc.3",
+  "settingsCandidate": { "version": "1.0.4-rc.3", "scope": "Timing editor, per-field validation, and live configuration updates" },
   "candidateValidation": {
     "checkedOn": "2026-12-15",
     "package": "1.0.4-rc.2",
