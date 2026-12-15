@@ -125,3 +125,56 @@ test('time fallback requires a new response and respects suppression and cooldow
   const custom = p.beforeStep('a', { reminderEn: 'Custom' })
   assert.equal(custom.instruction, 'Custom\n\n' + PROGRESS_BOUNDARIES.en)
 })
+
+test('fast DSH chain keeps accumulated silence through cooldown without a burst', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+  p.startTurn('chain')
+  const nudges = []
+  for (let step = 1; step <= 106; step++) {
+    ms = step <= 7 ? (step - 1) * 1000 : 6000 + Math.floor((step - 7) * 60000 / 89)
+    const decision = p.beforeStep('chain')
+    if (decision) nudges.push([step, decision.level, decision.silent])
+    assert.equal(p.beforeStep('chain'), null)
+    p.endStep('chain', { hasVisibleText: [7, 96, 106].includes(step) })
+  }
+  assert.deepEqual(nudges, [[4, 1, 3], [7, 2, 6], [96, 3, 88]])
+})
+
+test('a simultaneous time and step trigger consumes one reminder in its own session', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+  p.startTurn('slow')
+  for (let i = 0; i < 3; i++) p.endStep('slow', silent)
+  ms = 89_999
+  p.startTurn('other')
+  p.endStep('other', silent)
+  ms++
+  const r = p.beforeStep('slow')
+  assert.equal(r.trigger, 'time')
+  assert.equal(r.level, 2)
+  assert.equal(p.beforeStep('slow'), null)
+  assert.equal(p.beforeStep('other'), null)
+  p.dispose('slow')
+  p.startTurn('slow')
+  p.endStep('slow', silent)
+  assert.equal(p.beforeStep('slow'), null)
+  ms += 89_999
+  assert.equal(p.beforeStep('other').level, 2)
+  assert.equal(p.beforeStep('slow'), null)
+})
+
+test('a soft nudge cannot postpone the explicit deadline, but a firm one renews it', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+  p.startTurn('task')
+  for (const [at, level] of [[25000], [55000], [89000, 1], [91000, 2], [92000], [181000, 3]]) {
+    ms = at
+    p.endStep('task', silent)
+    assert.equal(p.beforeStep('task')?.level, level)
+    assert.equal(p.beforeStep('task'), null)
+  }
+  p.startTurn('task')
+  p.endStep('task', silent)
+  assert.equal(p.beforeStep('task'), null)
+})

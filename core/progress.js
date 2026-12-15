@@ -113,7 +113,8 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       } else {
         state.level = Math.min(3, Math.max(state.level + 1, Math.floor(state.silent / everySteps), timed ? 2 : 1))
         state.lastAtStep = state.silent
-        state.since = time
+        // A soft invitation can be ignored. Keep the first explicit deadline intact.
+        if (state.level >= 2) state.since = time
         const stock = language === 'zh' ? PROGRESS_DEFAULTS.reminderZh : PROGRESS_DEFAULTS.reminderEn
         if (text === stock && state.level > 1) text = escalated[language][state.level]
       }

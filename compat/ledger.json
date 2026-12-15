@@ -1,5 +1,11 @@
 {
-  "pluginRelease": "1.0.4-dev.0",
+  "pluginRelease": "1.0.4-rc.2",
+  "candidateValidation": {
+    "checkedOn": "2026-12-15",
+    "package": "1.0.4-rc.2",
+    "scope": "DSH Web with local scripted responses. Set STAGE_TEST_SLOW=1 to exercise the real 90-second timer.",
+    "desktopBaseline": "1.0.4-dev.0 on DSH Desktop 0.3.0-rc.1, Flash 1214 High, everySteps 3. A 105-read audit had two progress messages. A development turn produced one after 147 seconds despite five reminders. The deadline change has not been installed on Desktop."
+  },
   "tieredWebValidation": {
     "checkedOn": "2026-12-14",
     "package": "1.0.4-dev.0",

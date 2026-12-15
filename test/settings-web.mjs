@@ -19,6 +19,7 @@ const profile=join(home,'profiles/web');
 const data=join(home,'plugin-data/dsh-stage-prose');
 const workspace=join(root,'deepseek-harness/default-workspace');
 const requests=[];
+const slow=process.env.STAGE_TEST_SLOW==='1';
 const progress='Stage Prose tested progress.';
 const final='Stage Prose tested final.';
 const reminder='UI_REMINDER_20261127';
@@ -43,6 +44,14 @@ const server=createServer(async(req,res)=>{
  send({role:'assistant'});
  if(n<6){
   send({reasoning_content:'Checking fixture '+n});
+  // Split 92 seconds across the first soft reminder to verify the original deadline.
+  if(slow&&(n===1||n===3)){
+   for(let i=0;i<5;i++){
+    await new Promise(resolve=>setTimeout(resolve,9200));
+    if(res.destroyed)return;
+    send({reasoning_content:'.'});
+   }
+  }
   if(n===5)send({content:progress});
   send({tool_calls:[{index:0,id:'read-'+n,type:'function',function:{name:'read',arguments:JSON.stringify({file_path:'fixture.txt'})}}]});
   send({},'tool_calls');
@@ -141,7 +150,7 @@ try{
  await page.getByRole('button',{name:/^(New session|New chat|新对话|新会话|新建会话|新建对话)$/}).first().click();
  await page.locator('[contenteditable=true]').last().fill('Please read fixture.txt, report progress, then finish.');
  await page.getByRole('button',{name:/^(Send message|发送消息)$/}).click();
- await page.getByText(progress,{exact:true}).waitFor({timeout:45000});
+ await page.getByText(progress,{exact:true}).waitFor({timeout:slow?155000:45000});
  const row=page.locator('[data-chat-flow-kind="assistant-step"]').filter({hasText:progress}).last();
  assert.equal(await row.evaluate(el=>getComputedStyle(el).contentVisibility),'visible');
  releaseFinal();
@@ -161,10 +170,13 @@ try{
  assert.equal(await row.evaluate(el=>getComputedStyle(el).contentVisibility),'hidden');
  await page.getByText(final,{exact:true}).waitFor({state:'visible'});
  const diag=await readFile(join(data,'diagnostics.log'),'utf8');
- result={migration:true,separateSaves:true,manualReload:true,conflictDraftPreserved:true,reloadPersistence:true,unauthorized:unauth.status,wrongOrigin:wrongOrigin.status,requests,liveProgress:true,retentionStyle:true,completedProgress:visibility,foldedRows,nudges:diag.match(/nudge session=/g)?.length??0,errors};
+ result={slow,migration:true,separateSaves:true,manualReload:true,conflictDraftPreserved:true,reloadPersistence:true,unauthorized:unauth.status,wrongOrigin:wrongOrigin.status,requests,liveProgress:true,retentionStyle:true,completedProgress:visibility,foldedRows,nudges:diag.match(/nudge session=/g)?.length??0,errors};
  assert.equal(requests.length,6);assert.deepEqual(requests.map(x=>x.toolResults),[0,1,2,3,4,5]);
  assert.deepEqual(requests.map(x=>x.stage),[false,false,true,true,true,true]);
- assert(requests.every(x=>x.guidance&&x.tail));assert.equal(result.nudges,2);assert.match(diag,/level=1 trigger=steps silent=2/);assert.match(diag,/level=2 trigger=steps silent=4/);assert.deepEqual(errors,[]);
+ assert(requests.every(x=>x.guidance&&x.tail));assert.equal(result.nudges,2);
+ assert.match(diag,/step=3 .*level=1 trigger=steps silent=2/);
+ assert.match(diag,slow?/step=4 .*level=2 trigger=time silent=3/:/step=5 .*level=2 trigger=steps silent=4/);
+ assert.deepEqual(errors,[]);
  console.log('RESULT '+JSON.stringify(result));
 }catch(e){console.error(e.stack);if(page)console.error((await page.locator('body').ariaSnapshot()).slice(-5000));process.exitCode=1;}
 finally{

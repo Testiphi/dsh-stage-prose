@@ -1,9 +1,9 @@
 # Changelog
 
-## 1.0.4-dev.0 (unreleased)
+## 1.0.4-rc.2 (unreleased)
 
 - Escalate built-in DSH reminders after N, 2N and 3N silent responses. Preserve custom reminder text.
-- Check a 90-second fallback before the next eligible step and pause reminders for 60 seconds after visible text.
+- Keep the original deadline after a soft nudge. Check a 90-second fallback before the next eligible step and pause reminders for 60 seconds after visible text.
 - Extend the development host range through the 0.3 series.
 
 ## 1.0.3
