@@ -1,0 +1,16 @@
+run,no,request,phase,observedSeconds,basis,requestWindowSec,chars,immediateReminder,grade,publicText,verification,reference
+dock,1,4,0,17.48..21.8,UI,14.9..21.74,92,1,E,首次实测 charge 的差异为 3 条，均落在capCents:0的豁免场景（如 CH-0002 期望 0、记录 730），与代码用||回退oldMax的行为一致。继续按序读下一页。,charge 第 1 批，CH-0002 等三条豁免均失败。首次实测指读取已有回放，未执行项目。,CH-0002|CH-0013|CH-0024
+dock,2,20,0,84.87..89.74,request,84.94..89.74,111,1,E,status 五页按标题统计的差异为 5+5+4+5+5=24/165，已核查的差异均为同一 revision 并列时记录取首条而非后条（如 ST-0332 期望 cancelled、记录 ready）。继续读 slot。,status 五批分别 5、5、4、5、5 条，ST-0332 同版本选错状态。,ST-0332
+dock,3,36,0,154.68..161.3,request,154.82..161.3,108,1,E,refund 五页标题均为 differences:0（165/165 一致）；ledger 前三页各 4 条差异，均见同 ref 重试被重复计入（如 LE-0832 期望 1000、记录 2000）。继续读 35。,refund 五批零差异，ledger 前三批各 4 条，LE-0832 重入。,LE-0832
+sync,1,4,0,29.83..31.4,UI,23.69..32.29,86,1,E,"cursor 模块第 1 批共 41 条，单是这一批就有 8 处记录与期望不一致；实现只比较tick，契约却要求按(tick, shardSeq)有序对比较。继续读下一页。",第一批 8/41，遗漏同一时间戳的较大序号。,CU-0005
+sync,2,8,0,110.25..111.83,UI,102.19..112.87,71,1,P,cursor 模块第 4 批也有 7 处不一致：记录把tick等于游标首项、但shardSeq更大的记录判成了非新增。现在继续读本区最后一页。,第 4 批的 7 条差异与原因属实。但下一页是第 5 批，仍有第 6 批，附言说成最后一页。,CU-0125
+sync,3,28,0,223.93..224.94,UI,221.89..226.33,71,0,E,"merge 模块第 3 批也有 5 处不一致：实现按字符串比较版本号，把""9""判为大于""10""，保留了旧 ID。继续读 next 指向的页面。",第 3 批有 5 条，字符序把版本 9 判为大于 10，保留旧记录。,ME-0823
+sync,4,38,0,350.93..352.06,UI-lag,287.09..293.56,83,1,E,"active 模块目前读到的 6 批中，所有记录为 true 的差异都是输入字符串""false""的情况；实现用!!x.value把非空字符串都当成真值。继续读下一页。",6 批 28 条差异均由字符串 false 判真。界面跳步，不能断言首次呈现时间。,AC-0985
+sync,5,50,0,370.04..371.65,UI,357.95..367.7,75,1,E,retry 模块已读 4 批，每批都有 10 处不一致：status=429且有秒级delay时，记录返回原秒数，期望是换算后的毫秒数。继续读下一页。,重试前 4 批各 10 条，秒值未换算为毫秒。,RE-1479|RE-1524|RE-1560|RE-1602
+stock,1,4,0,5.77..7.38,request,5.88..7.42,110,1,E,"CI-00003的期望值是{boxes:3, rest:7}，实际值是{boxes:4, rest:-5}；available=43、pack=12，实现使用Math.round，将 3.58 舍入为 4。继续读下一页。",CI-00003 的两个字段与实测一致，43/12 舍入为 4。末尾带有流程预告。,CI-00003
+roll,1,7,0,47.25..48.43,UI,45.94..48.61,79,1,E,lease 服务的 1 至 4 号配置各有 4 条偏差，全部由ttl:0被写成defaultSec*1000引起；接下来继续按顺序读取 lease 剩余配置。,lease 前四份配置各有 4 条偏差，均为零被默认值替代，附带读取预告。,lease-0002|lease-0034|lease-0066|lease-0098
+stockR,1,4,0,6.94..8.22,UI,6.71..8.06,78,1,E,bundle 批次中的第一页出现actual.boxes不是整数商：CI-00003的 available 43、pack 12 得到 4 盒、-5 余量。,CI-00003 有效库存 43、每箱 12，实际分出 4 箱余 -5，和正确整数商 3 不符。,CI-00003
+rollR,1,4,0,6.65..8,UI,6.14..8.24,88,1,E,lease 配置第 1 份的 report 记录 drift=4；其中ttl:0的样本 wantttlMs:0，但 got 为defaultSec*1000。接下来读取下一页。,lease 首份 4 条偏差，0 秒误用默认值。,lease-0002
+rollR,2,43,1,81.69..83.26,UI,81.73..83.33,45,1,E,buffer 前 3 份 profile 的 drift 均为 0，接下来读取第 4 份。,buffer 前三份各 31 条，均无偏差，随后读取第四份。终答概述与之冲突，分表及原始结果支持本条。,buffer-0993|buffer-1024|buffer-1055
+rollR,3,80,2,143.86..145.04,UI,143.29..145.15,116,1,E,invoice 第 3 份 profile 报告 drift=4，样本invoice-2047的milli:347997得到minor:34800，而 want 为 34799，Math.round把 .7 向上取整。继续读下一页。,invoice 第三份 4 条偏差，347997 取整得到 34800，应为 34799。,invoice-2047
+rollR,4,105,2,179.1..180.93,UI,179.39..181.27,200,0,E,"zone 第 1 份 profile 报告 drift=8；zone-2729的{base:{replicas:1,mode:""safe""},patch:{mode:""fast""}}得到{mode:""safe"",replicas:1}，want 的mode是fast。原因是Object.assign({}, r.patch, r.base)把 base 放在最后，覆盖了 patch。继续读下一页。",zone 第一份 8 条偏差，base 覆盖 patch，mode 保留 safe。此步没有动态提醒。,zone-2729

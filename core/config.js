@@ -8,9 +8,17 @@ import { TIME_POLICY_BOUNDS, validSeconds } from './progress.js'
 const defaults = new URL('../defaults/', import.meta.url)
 // Previously shipped guidance.md templates. Keep user files intact.
 const legacyGuidance = new Set([
+  '9554cf8b6b5c9dff59642c759880ac5da36b2cefc70c7f2c3f71e3c9ea298d81',
+  '42058cd1fb69ec3057a5b52b5ebc91aa4492af6fec0fbc9fc4d627024f3221a6',
+  '9f2785853420eacf08cf58b4ef27c5c8c3c6ca3f0b80f072422fec8f691b7c5b',
+  'ad9bad818189219757aef0b2761fd199db492a80eb55e31d7a1176b43d8bae72',
+  '75bc5190e6a06ae9b3a47b651b49c793f712ec9db8749a358bbdb895f57af186',
   '8a3eb2b63c7cbe00dc6aca1127574dbefd719f0780a4a065b9526fc1eab35573',
   'a457585119ddc95e1b0c801d3fe83ea0b900fce93709f0537782437542f92bd8',
   'f5ef610a64ada59a630a95b19ad3a91075b083eece40c45aae43194b29743840',
+  '77a2edeb0e7fc5d3c5fc282f7a25b624288a4779c1bc2439561a8874818a0cff',
+  'd59a696175ab89363036886ad9bdc86aa46b9a86e7aae2c7f94aea21aef4ab07',
+  'fa039189d3955355f284b29956e701a073c448508efddcedc869e957c979e07f',
 ])
 
 export function effectiveGuidance(text, fallback) {

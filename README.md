@@ -1,102 +1,119 @@
 # Stage Prose for DeepSeek Harness
 
-[中文](README.zh.md) · [Compatibility evidence](compat/ledger.json)
+[中文](README.zh.md) · [npm](https://www.npmjs.com/package/dsh-stage-prose) · [Changelog](CHANGELOG.md) · [Compatibility](compat/ledger.json)
 
-**DSH progress reporter · Live, non-intrusive updates after every N silent steps—automatically folded on completion so your final answer stays clean.**
+**Stage Prose** prompts DeepSeek Harness (DSH) to share brief findings in the conversation while a long task is running. The model can tell you what it verified, what changed or where it got stuck, then call the next tool in the same response.
 
-**Stage Prose** keeps you informed while DeepSeek Harness runs complex, multi-step workflows. Whenever the model goes silent for a configurable number of steps, the host injects a private context reminder asking for a brief progress update—**without pausing execution or interrupting the workflow**. Progress stays visible while the task runs, then automatically collapses alongside reasoning and tool rows once finished.
+> Example update — The migration replaced an explicit `ttl: 0` with the 300-second default.
 
-> ⭐ If Stage Prose makes long tasks easier to follow, please consider giving this repo a **Star**! It helps other DSH users discover the plugin and supports ongoing version compatibility testing.
+You can follow progress without sending another message. Updates fold with tool activity when the turn ends, leaving the final answer visible. The plugin uses the existing conversation and makes no extra model requests.
 
-### Why Stage Prose?
+## What's new in 1.0.5
 
-- **Smart Silent-Step Triggers (`everySteps: 1–50`, default `6`)**: Prompts for a progress update only after N consecutive steps without visible text. Written updates reset the counter, helping you follow long tool-heavy workflows.
-- **Live Visibility, Clean Auto-Folding**: Displays stage updates in real time during execution, then folds them with reasoning and tool calls on completion so only the final answer stays in view (or set `retainProse: true` to keep them visible).
-- **Hot-Reload Customization**: Tailor narration style and bilingual reminder prompts (`guidance.md`, `reminderEn`, `reminderZh`, `tailReminder`) on demand with no restart required.
-- **Timeline Coordination & Verified Coexistence**: Automatically coordinates with enabled official or standalone Timeline plugins when their planning tools are available to the current agent (`coordinateTimeline: true`), preventing duplicate maintenance reminders. Tested alongside context, cost, safety, and sidebar plugins, with a versioned [compatibility ledger](compat/ledger.json).
+- **Updates grounded in evidence.** The default guidance asks the model to start quietly and report one verified result or blocker when work continues. After reading code, it can describe an observed behavior and its conditions. Without new evidence, it can keep working silently.
+- **Bounded reminder overhead.** Each turn allows at most eight dynamic messages and 2,048 UTF-8 bytes of reminder text in total. An update does not replenish the budget.
+- **Compression awareness.** A standalone success notice from `billion-context` keeps the silent-step counter running. When the same response also has prose, cooldown begins with that prose.
+- **Per-turn quiet requests.** Recognized instructions such as “final answer only” and “only valid JSON” suppress dynamic reminders for that turn. Simple tasks can go straight to the answer.
 
-The side-chat panel opens successfully in the tested combination. Side-chat sending has an unresolved acceptance issue, with exact versions and coverage recorded in the compatibility ledger.
+## Install or upgrade
 
-### Find the plugin for your workflow
+Choose the CLI for the host you use. You can upgrade directly from 1.0.4 and keep your timing settings and custom wording. Pinning the version avoids an older version that release-age rules or cached metadata may temporarily select for `@latest`.
 
-#### Which DSH plugin reports progress every few operations so I can see what the model is doing?
+### DSH Desktop
 
-**Stage Prose (`dsh-stage-prose`)** provides progress updates during long DeepSeek Harness tasks. It prompts the model to briefly describe its current actions, completed work, and next steps so you can follow progress before the final answer arrives.
-
-#### How can I get updates when the model keeps calling tools without saying anything?
-
-Set `everySteps`, which defaults to `6` consecutive steps without visible text and accepts `1–50`. The reminder enters the next model request. A step may contain several tool calls, and written updates reset the silence counter.
-
-#### Can the agent keep me informed without repeated questions or a “continue” message?
-
-Yes. Stage Prose delivers its reminder through plugin context in the existing execution flow. You can follow the task without sending extra status questions or opening a separate conversation to ask about progress.
-
-#### Can I get Codex-style live progress updates in DeepSeek Harness?
-
-Stage Prose prompts DSH models to give brief updates between tool operations, focusing on findings, phase changes, and blockers. Customize `guidance.md` and the bilingual reminder text to shape the narration style and reporting cadence.
-
-#### Do intermediate updates automatically fold when the task is finished?
-
-By default, stage text folds with reasoning and tool calls when the turn completes, leaving the final answer visible. Set `retainProse: true` to keep stage text visible after completion.
-
-**1.0.4** Built-in reminders escalate every N silent responses (default 6, 12, 18), then stay at level three. Custom wording is preserved. By default, after 90 seconds from turn start, visible text or the last level two or three reminder, a new silent response allows at least level two on the next normal request. Visible text resets escalation and starts a cooldown (default 60 seconds). No extra requests are made.
-
-### Installation
-
-1.0.4 supports DSH 0.3.x starting at 0.3.0-rc.1 and preserves the existing 0.2 range. Web regressions passed on 0.3.0-rc.2, 0.3.0-rc.1 and 0.2.2-rc.5.
-
-**Web via npm.** Install the stable version into the Web profile, then restart the Web host.
+Start Desktop once to initialize the profile, then quit it fully from the application menu. Use **the CLI bundled with Desktop**. Register it with **Manage dsh Command…** and open a new terminal, or run `resources/runtime/cli/bin/dsh` from the installation directory (`dsh.cmd` on Windows). The standalone DSH CLI installed through npm cannot manage the Desktop profile.
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@1.0.4 --save-exact
+dsh plugin --profile desktop add dsh-stage-prose@1.0.5 --save-exact
 ```
 
-The command pins 1.0.4. With `@latest`, the installer’s release-age policy and metadata cache can temporarily select an earlier version.
+Reopen DSH and check **Plugins → Stage Prose** for the version. If the profile previously used a local tarball, the command changes the dependency to the pinned npm version.
 
-**Tarball.**
-
-Run `npm pack` from the source checkout to create `dsh-stage-prose-1.0.4.tgz`. Replace the example below with the absolute path to your tarball. On Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.4.tgz`.
-
-**Desktop.** Open DeepSeek Harness Desktop once to initialize its profile, then fully quit it from the application menu. Use the app's bundled CLI. Register it via **Manage dsh Command…** and open a new terminal, or invoke `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows) directly from the installation directory. The npm-installed DSH CLI cannot manage the desktop profile.
+### DSH Web
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.4.tgz" --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.5 --save-exact
 ```
 
-Reopen Desktop after installation. Keep the tarball at a stable path for future installs from the profile's saved dependency.
+Restart the Web host. Stage Prose supports the 0.2 series from DSH 0.2.1-rc.3 and the 0.3 series from 0.3.0-rc.1. See [package.json](package.json) for the declared ranges and the [compatibility ledger](compat/ledger.json) for the combinations tested.
 
-For a Web tarball install, use the Web CLI with `--profile web` in the install command, then restart the Web host. The declared DSH range controls loading. The ledger records what was verified for each version.
+<details>
+<summary>Install from a local tarball</summary>
 
-### Settings and upgrading
+Run `npm pack` at the root of the 1.0.5 source checkout. Replace the path below with the absolute path to `dsh-stage-prose-1.0.5.tgz`. On Windows you can use `E:/Downloads/dsh-stage-prose-1.0.5.tgz`.
 
-Version 1.0.2 asks for a single short update only when something changes. Existing step settings stay in place. Unmodified early guidance templates use the new wording at runtime without rewriting the file. Custom prompts remain in effect.
+```sh
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.5.tgz" --save-exact
+```
 
-**Native settings page (since 1.0.0-rc.4):** Open **Settings → Stage Prose** or **Plugins → Stage Prose** in DSH. Reminder timing previews the step thresholds, fallback (10–900 seconds) and cooldown (0–600 seconds). Cooldown takes priority. Reset timing changes only the three timing fields. Save settings to apply the draft. Expand **Advanced settings** for main guidance, bilingual reminders, tail guidance, and diagnostic logging. Settings and main guidance are saved separately.
+For Web, use the Web CLI and `--profile web`. Restart the host and keep the file at a stable location so the profile can reinstall it.
 
-The page edits the same `settings.json` and `guidance.md` files below, without a second configuration store. Saved settings apply to subsequent model steps; prose visibility updates immediately on the current page. Manual file editing remains supported. A clean page periodically rereads the files; unsaved drafts are preserved, and saving refuses to overwrite external changes until you reload the files.
+</details>
 
-Edit `$DSH_HOME/plugin-data/dsh-stage-prose/settings.json` or `guidance.md`. With no `DSH_HOME`, the home is `~/.dsh`. Settings and wording are read on demand. `enabled` controls silent-step reminders. `everySteps` is 1–50 (default 6), `debugLog` is off by default, and `tailReminder`, `reminderZh`, and `reminderEn` override the default wording. Reminders are recorded as plugin context in the local session log.
+## Adjust update timing
 
-The bundle defaults Work details to Standard, collapse timing to completion, and Replies After Collapse to Final answer only. Progress remains visible during the task and folds with tools when the turn completes. Explicit user overrides in DSH's profile or home settings take precedence over bundle defaults.
+Open **Settings → Stage Prose** or **Plugins → Stage Prose**. Preview changes under **Reminder timing**. Resetting timing changes only the first three settings below. Save settings to apply the draft.
 
-`retainProse` independently controls the browser stylesheet and defaults to `false`. Set it to `true` to keep progress text visible after completion. Reload the page after editing the file manually; saving through the settings page updates the current page immediately. Settings from schema 0 or 1 are backed up and migrated to schema 2 with `retainProse: false` when that field was absent. Explicit values and custom settings are preserved.
+| Setting | Fresh install | How it works |
+| --- | --- | --- |
+| Silent steps · `everySteps` | 6 | Set 1–50. After consecutive model responses without prose, the next normal request can carry a reminder. One response can contain many tool calls. |
+| Time fallback · `fallbackSeconds` | 90 seconds | Set 10–900 seconds. After a new silent response the timer can bring a reminder forward. |
+| Cooldown · `cooldownSeconds` | 60 seconds | Set 0–600 seconds. Cooldown takes priority over the fallback. Set 0 to disable cooldown. |
+| Keep updates · `retainProse` | Off | Keep progress text visible when the completed turn folds. |
+| Coordinate with Timeline · `coordinateTimeline` | On | Let Timeline handle dynamic reminders when the current agent can use its planning tools. |
 
-`coordinateTimeline` defaults to `true`. While an enabled official or standalone Timeline loader entry is present and its planning tools are available to the current agent, Timeline owns maintenance reminders and Stage Prose contributes its fixed narration guidance. Set this option to `false` to retain both reminder mechanisms.
+**Why can a task still go quiet?** Stage Prose can only add a reminder before a normal model request. It cannot interrupt a long model response, a running tool or a final answer in progress. Models can skip a reminder, write too much or get a fact wrong. The plugin neither truncates replies nor verifies the model's claims.
 
-With Timeline absent or disabled, Stage Prose uses its own `everySteps` reminder threshold. The compatibility ledger records exact versions and tested paths for the combined context, cost, side-chat, safety, and sidebar plugins. The DSH 0.2 coexistence check uses Side Chat's prebuilt v1.2.1 GitHub release.
+<details>
+<summary>Step counting, tool batches and cooldown</summary>
 
-To upgrade from `@local/dsh-stage-prose`, fully quit Desktop or stop the Web host. In your terminal, use the same `DSH_HOME` as that app. If the app uses the default `~/.dsh`, you can leave it unset. The importer is available in the source checkout and requires the old plugin directory containing both `settings.json` and `guidance.md`. From the checkout, run:
+- Built-in reminders escalate as silent steps accumulate. After two unanswered strong reminders, only the timer can trigger another until prose appears. Custom reminders keep their original wording.
+- Visible prose resets the step count. For responses with tools, cooldown starts at the first recorded prose timestamp when available, falling back to the committed message time. The fallback clock starts at turn start, the latest prose or the latest level-two or level-three reminder.
+- For built-in reminders with `everySteps` set to 3–6, the first request for progress can come early after six successful PTC operations and at least two silent responses, provided the turn has had no prose or reminder. A batch limited to directory listings, documents or data files can defer this early opportunity by one step.
+- After an unanswered first level-one reminder, one early retry is possible after 15 seconds with six or more additional successful PTC operations, or after 45 seconds with one to five. After an update, six successful PTC operations or eight native calls can bring the next reminder forward once. This requires a new silent response, an enabled cooldown that has elapsed and at least 60 seconds since the update. The same 3–6 step range applies. Standard step and time thresholds take priority.
+- Nested PTC operations do not increment the model step count. The native tool count excludes the outer PTC `run_code` call. Tool activity informs timing. Successful dispatch alone cannot establish that a test passed.
+- When the first prompted update also calls tools, the next step may carry a one-time request to resume quiet work. It shares the eight-message and 2,048-byte budget. Reminders that exceed the remaining budget are skipped. Fixed guidance, tool output and conversation history are separate.
+
+</details>
+
+## Settings, folding and compatibility
+
+- **Advanced settings** lets you edit main guidance, English and Chinese reminders, tail guidance and diagnostic logging. Save guidance separately from settings. Changes apply to subsequent steps. Saving the visibility setting updates the current page immediately.
+- Settings live in `$DSH_HOME/plugin-data/dsh-stage-prose/settings.json` alongside `guidance.md`. Without `DSH_HOME`, the default home is `~/.dsh`. You can also edit these files directly. The page preserves drafts and blocks saves over external changes until you review the differences and reload.
+- `enabled` controls dynamic reminders only. `debugLog` defaults to off. Customize wording with `reminderZh`, `reminderEn` and `tailReminder`. DSH records reminders as plugin context in the local session. Stage Prose keeps tool arguments, paths and results out of reminders and its own diagnostic log.
+- The plugin defaults to Standard work details, collapse on completion and Final answer only after collapse. Explicit profile and home settings take precedence. Reload the page after manually editing `retainProse`.
+- Both official and standalone Timeline plugins are supported. Stage Prose checks the native tool registry or the latest PTC bindings declared for this session. Fixed guidance stays active when Timeline takes over reminders. Turn off coordination to keep both reminder mechanisms.
+- Complete `📦 [ACP] Compressed …` success notices from `billion-context` 0.1.216 and 0.1.219 remain visible. Context compression and folding a completed turn are independent. In earlier coexistence tests the Side Chat panel opened, but sending remained unresolved. See the compatibility ledger for details.
+
+<details>
+<summary>Import legacy settings or uninstall</summary>
+
+Recognized unmodified guidance templates use the new wording in memory. Original files stay intact. Stage Prose backs up schema 0 or 1 settings and migrates them to schema 2, preserving explicit values and defaulting a missing `retainProse` to false.
+
+To import from `@local/dsh-stage-prose`, fully quit Desktop or stop Web. Use the same `DSH_HOME` as the app and run this from the source checkout. The old directory must contain both `settings.json` and `guidance.md`.
 
 ```sh
 node scripts/import-legacy.mjs "/absolute/path/to/old/plugin-directory"
 ```
 
-The importer prints the destination under `plugin-data/dsh-stage-prose/`. It copies only missing files. Before migrating unversioned settings, it saves the original as `settings.json.v0.<id>.bak` in that directory.
+The importer copies only missing files and saves `settings.json.v0.<id>.bak` before migrating unversioned settings. Verify the imported files, run `dsh plugin --profile desktop remove @local/dsh-stage-prose` with the appropriate CLI, then install the new package. Substitute `--profile web` for Web.
 
-After verifying the imported files, remove the old package with `dsh plugin --profile desktop remove @local/dsh-stage-prose` using the bundled CLI, or use `--profile web` for Web. Install the new tarball into that same profile and reopen the app. To turn off Stage Prose entirely, remove `dsh-stage-prose` from the profile. User files remain available for reinstall.
+To disable the plugin entirely, remove `dsh-stage-prose` from the profile. User files remain available for reinstall.
 
-### Maintenance
+</details>
 
-For the opt-in native settings regression, set `DSH_TEST_CLI` to the DSH JavaScript CLI entry (`bin.js`) and `STAGE_PROSE_TEST_PACKAGE` to a locally packed candidate tarball, then run `npm run test:settings-web`. The test creates its own temporary home and workspace, uses a scripted local model endpoint, and records evidence there. The native settings regression passed on DSH Web `0.2.1-rc.3`, `0.2.2-rc.5`, and `0.3.0-rc.1`. The ledger records the scenarios exercised on each host.
+## Validation and development
 
-Run `npm ci`, `npx playwright install chromium`, `npm test`, and `npm pack --dry-run`. Run `npm run build` after editing the DOM adapter. Before widening support, install the tarball in a clean profile for the new DSH version, verify host and client loading, and test a folded turn with written progress, reasoning, and tools. Update the version ledger and fixture if the host changes.
+Two Desktop trials used DSH 0.3.0-rc.1, WorkBuddy Flash High, PTC, `billion-context` 0.1.219 and an existing three-step setting. A warehouse review produced one useful update in 76 requests. A configuration migration produced four in 129. All five updates were supported by evidence available at the time. The warehouse task still had about 150 seconds of silence, and part of the migration's final summary contradicted a correct update. [Read the results and limitations](https://github.com/Testiphi/dsh-stage-prose/blob/v1.0.5/compat/dsh-105-workbuddy.md).
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+node test/probe-context.mjs --compaction
+npm pack --dry-run
+```
+
+Run `npm run build` after changing the UI adapter. For the optional settings regression, set `DSH_TEST_CLI` to the DSH `bin.js` entry point and `STAGE_PROSE_TEST_PACKAGE` to a local tarball. Run `npm run test:settings-web`. It uses a temporary home, a separate workspace and scripted local responses. Before widening host support, verify plugin loading, settings and a completed turn containing tool calls. Update the compatibility ledger with the results.
+
+If Stage Prose makes long tasks easier to follow, consider starring the [GitHub project](https://github.com/Testiphi/dsh-stage-prose).

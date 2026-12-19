@@ -1,5 +1,20 @@
 {
-  "pluginRelease": "1.0.4",
+  "pluginRelease": "1.0.5",
+  "stageProse105": {
+    "checkedOn": "2026-12-20",
+    "desktop": "DSH 0.3.0-rc.1 with WorkBuddy CN, DeepSeek-V4.1-Flash High, PTC, billion-context 0.1.219 and an existing three-step setting.",
+    "observations": [
+      "Warehouse review, 76 requests and two compressions. One verified update before compression, then about 150 seconds without another.",
+      "Configuration migration, 129 requests and three compressions. Four verified updates. Part of the final summary contradicted an accurate update and its own results table."
+    ],
+    "isolatedWeb": {
+      "0.3.0-rc.1": ["Chat Completions with compression receipts", "Timeline coordination", "elapsed-time fallback"],
+      "0.3.0-rc.2": ["Messages with compression receipts", "explicit quiet request", "native tool batches", "custom settings"]
+    },
+    "scope": "Web tests use scripted responses. Desktop tests use a real model. The same runtime was packaged with revised release documentation.",
+    "limitations": "A single long request has no intermediate pre-step. Neither the cadence nor the accuracy of generated updates is guaranteed.",
+    "details": "https://github.com/Testiphi/dsh-stage-prose/blob/v1.0.5/compat/dsh-105-workbuddy.md"
+  },
   "settingsCandidate": { "version": "1.0.4-rc.3", "scope": "Timing editor, per-field validation, and live configuration updates" },
   "candidateValidation": {
     "checkedOn": "2026-12-15",

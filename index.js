@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { openConfig } from './core/config.js'
 import { installSettingsApi } from './core/settings-api.js'
 import { createProgressMiddleware, PROGRESS_BOUNDARIES, detectLanguage } from './core/progress.js'
-import { hasReportedText, isSubagent, reminderMessage, sessionKey, userText } from './core/narration.js'
+import { firstVisibleAt, hasReportedText, isSubagent, reminderMessage, messageRequestsSilence, sessionKey, userText } from './core/narration.js'
 
 /** Cordis plugin name. */
 export const name = 'stage-prose'
@@ -18,6 +18,28 @@ const TAIL_SECTION_ORDER = 10150
 const TAIL_OFFSET_FROM_WEB_SURFACE = 50
 
 const LOG_MAX_BYTES = 64 * 1024
+
+function timelineLoaded(ctx) {
+  return [...(ctx.get?.('loader')?.entries() ?? [])].some(entry =>
+    !entry.disabled && ['@deepseek-ai/dsh-timeline', '@magolor/dsh-timeline'].includes(entry.options?.name?.replace(/^cordis:/u, ''))
+  )
+}
+
+function timelineAvailable(ctx, agent) {
+  if (!timelineLoaded(ctx)) return false
+  try {
+    const tools = ctx.get?.('tools')
+    if (!tools || tools.get('timeline_tree', agent) !== undefined) return true
+    if (!tools.get('run_code', agent)) return false
+    // The PTC root exposes only run_code. Check the host's last committed
+    // binding declarations for this session, never user or tool-result text.
+    const state = agent?.session?.readonlyView?.().getState?.('systemSections')?.value
+    const sdk = state?.sections?.find(section => section.name === 'tools:sdk')
+    return !state?.needsRebuild && /^  timeline_tree:/mu.test(sdk?.text ?? '')
+  } catch {
+    return false
+  }
+}
 
 /** Append one diagnostic line, rotating the file when it outgrows its bound. */
 function createLogger(dir, readSettings) {
@@ -58,11 +80,7 @@ export function apply(ctx) {
   const { dir, settingsPath, readSettings, readGuidance } = config
   const settings = readSettings()
   const log = createLogger(dir, readSettings)
-  installSettingsApi(ctx, config, () => ({
-    timelineLoaded: [...(ctx.get?.('loader')?.entries() ?? [])].some(entry =>
-      !entry.disabled && ['@deepseek-ai/dsh-timeline', '@magolor/dsh-timeline'].includes(entry.options.name.replace(/^cordis:/u, ''))
-    ),
-  }))
+  installSettingsApi(ctx, config, () => ({ timelineLoaded: timelineLoaded(ctx) }))
 
   ctx.effect(() => ctx.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: '__DSH_STAGE_PROSE__', value: { retainProse: readSettings().retainProse } })
@@ -84,19 +102,39 @@ export function apply(ctx) {
   }), 'stage-prose.tail()')
 
   const progress = createProgressMiddleware({}, { tiered: true })
+  const quietTurns = new Set()
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     const id = sessionKey(session)
     if (event?.type === 'turn/start') {
+      quietTurns.delete(id)
       progress.startTurn(id)
     } else if (event?.type === 'assistant/message') {
-      progress.endStep(id, { hasVisibleText: hasReportedText(event.data?.message) })
+      const message = event.data?.message
+      const tools = Array.isArray(message?.content)
+        ? message.content.filter(block => block?.type === 'tool-call').map(block => block.name)
+        : []
+      const hasVisibleText = hasReportedText(message)
+      const visibleAt = hasVisibleText && tools.length ? firstVisibleAt(event.data.stream) : undefined
+      progress.endStep(id, { hasVisibleText, tools, visibleAt })
+    } else if (event?.type === 'tool/call') {
+      progress.toolCall(id, event.data?.name)
+    } else if (event?.type === 'tool/ptc-dispatch' && event.data?.isError === false) {
+      const { name, arguments: args } = event.data
+      // Only classify the latest batch. These hints never become prompt data.
+      const path = args?.file_path ?? args?.path
+      const discovery = name === 'glob' || name === 'ls' || name === 'list' ||
+        (name === 'read' && typeof path === 'string' && /\.(?:mdx?|txt|rst|json|ya?ml)$/iu.test(path))
+      progress.ptcResult(id, { name, discovery })
     } else if (event?.type === 'user/message' && event.data?.source?.kind === 'user') {
-      progress.userMessage(id, userText(event.data))
+      const text = userText(event.data)
+      if (messageRequestsSilence(event.data)) quietTurns.add(id)
+      progress.userMessage(id, text)
     }
   }), 'stage-prose.session-events')
 
   ctx.effect(() => ctx.on('session/disposed', (session) => {
+    quietTurns.delete(sessionKey(session))
     progress.dispose(sessionKey(session))
   }), 'stage-prose.session-gc')
 
@@ -106,17 +144,17 @@ export function apply(ctx) {
     const current = readSettings()
     if (!current.enabled) return decision
     const agent = payload?.agent
-    const tools = ctx.get?.('tools')
-    const timelineAvailable = tools === undefined || tools.get('timeline_tree', agent) !== undefined
-    if (current.coordinateTimeline && timelineAvailable && [...(ctx.get?.('loader')?.entries() ?? [])].some(entry =>
-      !entry.disabled && ['@deepseek-ai/dsh-timeline', '@magolor/dsh-timeline'].includes(entry.options.name.replace(/^cordis:/u, ''))
-    )) return decision
+    if (current.coordinateTimeline && timelineAvailable(ctx, agent)) return decision
     const session = agent?.session
     if (isSubagent(session)) return decision
-    const reminder = progress.beforeStep(sessionKey(session), current)
+    // Leave new human instructions last, including steering during a burst.
+    // The host commits them after this hook and records any turn-wide opt-out.
+    const id = sessionKey(session)
+    if (quietTurns.has(id) || decision.messages.some(message => message?.source?.kind === 'user')) return decision
+    const reminder = progress.beforeStep(id, current)
     if (!reminder) return decision
     const message = reminderMessage(reminder.instruction)
-    log(`nudge session=${sessionKey(session).slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${reminder.language} level=${reminder.level} trigger=${reminder.trigger} silent=${reminder.silent}`)
+    log(`nudge session=${id.replace(/^session-/, '').slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${reminder.language} level=${reminder.level} trigger=${reminder.trigger} silent=${reminder.silent}`)
     return { ...decision, messages: [...decision.messages, message] }
   }, { prepend: true }), 'stage-prose.nudge')
 

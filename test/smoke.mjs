@@ -63,6 +63,7 @@ try {
   const tail = sections.find(s => s.name === 'deployment:stage-report-tail')
   check('main section order', main?.order === 450, String(main?.order))
   check('main section text', typeof main?.text === 'function' && main.text().includes('过程说明'))
+  check('stock guidance permits silence without evidence', main.text().includes('仍需工具且有新事实') && main.text().includes('没有证据就继续做'))
   check('tail section order follows WEB_SURFACE', tail?.order === 10150, String(tail?.order))
   check('tail section text', typeof tail?.text === 'function' && tail.text().includes('汇报提醒'))
   check('tail includes a boundary against repeating internal instructions', tail.text().endsWith(PROGRESS_BOUNDARIES.zh))
@@ -96,7 +97,7 @@ try {
   const reminder = decision.messages[0]
   check('reminder is user-role with plugin source', reminder.role === 'user' && reminder.source.kind === 'stage-prose-nudge')
   check('reminder carries text', reminder.content[0].type === 'text' && reminder.content[0].text.includes('过程提醒'))
-  check('Chinese reminder includes the output boundary', reminder.content[0].text.endsWith(PROGRESS_BOUNDARIES.zh))
+  check('stock Chinese reminder relies on the registered boundary', !reminder.content[0].text.includes(PROGRESS_BOUNDARIES.zh))
   check('reminder is not the user kind', reminder.source.kind !== 'user')
   check('no repeat without another response', (await preStep(1, 5)).messages.length === 0)
 
@@ -104,6 +105,22 @@ try {
   check('narrated step resets the counter', (await preStep(1, 6)).messages.length === 0)
   silent(); silent()
   check('silence below threshold again', (await preStep(1, 8)).messages.length === 0)
+
+  // A compression notice can arrive as assistant text immediately before or
+  // after a reminder. It must neither start cooldown nor consume the quiet hint.
+  emit({ type: 'turn/start' })
+  const receipt = '\n📦 [ACP] Compressed m00001–m00017 → 1 block(s), ~802 tokens saved.] folded at 2026-12-17 09:17:00\n'
+  const folded = (prose = '') => emit({ type: 'assistant/message', data: { message: { content: [
+    { type: 'text', text: receipt + prose }, { type: 'tool-call', name: 'read' },
+  ] } } })
+  silent(); silent(); folded()
+  check('a fold at threshold leaves the reminder due', (await preStep(1, 4)).messages.length === 1)
+  folded()
+  check('a receipt alone does not request a quiet continuation', (await preStep(1, 5)).messages.length === 0)
+  silent(); silent()
+  check('an unanswered reminder still escalates after a fold', (await preStep(1, 7)).messages.length === 1)
+  folded('发现了重复键。')
+  check('real prose beside a receipt still counts', (await preStep(1, 8)).messages[0]?.content[0]?.text.includes('本次提醒已结束'))
 
   emit({ type: 'turn/start' })
   check('turn/start resets the counter', (await preStep(2, 1)).messages.length === 0)
@@ -114,7 +131,7 @@ try {
   check('English session gets the English reminder',
     decision.messages.length === 1 && decision.messages[0].content[0].text.startsWith('(process reminder)'),
     decision.messages[0]?.content[0]?.text)
-  check('English reminder includes the output boundary', decision.messages[0].content[0].text.endsWith(PROGRESS_BOUNDARIES.en))
+  check('the first stock English reminder carries its English boundary', decision.messages[0].content[0].text.endsWith(PROGRESS_BOUNDARIES.en))
 
   const child = { id: 'session-child', header: { origin: 'subagent', delegationDepth: 1 } }
   const childEvents = []
@@ -135,6 +152,7 @@ try {
   check('enabled:false disables the nudge', decision.messages.length === 0)
 
   writeFileSync(SETTINGS_PATH, JSON.stringify({ schemaVersion: 1, enabled: true, everySteps: 2, debugLog: true }))
+  emit({ type: 'turn/start' })
   silent(); silent()
   decision = await preStep(10, 3)
   check('everySteps from settings.json applies', decision.messages.length === 1)
@@ -145,6 +163,18 @@ try {
   check('Timeline owns maintenance reminders while enabled', (await preStep(10, 5)).messages.length === 0)
   tools = { get: () => undefined }
   check('a session without Timeline planning tools keeps its own reminder', (await preStep(10, 5)).messages.length === 1)
+  emit({ type: 'turn/start' })
+  tools = { get: name => name === 'run_code' ? { name } : undefined }
+  const sdk = { name: 'tools:sdk', text: 'interface ToolArgsMap {\n  timeline_tree: { title: string };\n}' }
+  session.readonlyView = () => ({ getState: key => key === 'systemSections' ? { value: { sections: [sdk] } } : undefined })
+  silent(); silent()
+  check('Timeline in the PTC SDK owns maintenance reminders', (await preStep(10, 7)).messages.length === 0)
+  sdk.text = 'interface ToolArgsMap {\n  /** Use timeline_tree if installed. */\n  read: {};\n}'
+  check('PTC without a Timeline binding keeps its pending reminder', (await preStep(10, 7)).messages.length === 1)
+  tools = { get: () => { throw new Error('Registry unloaded') } }
+  silent(); silent()
+  check('a disappearing registry cannot break the host step', (await preStep(10, 9)).messages.length === 1)
+  delete session.readonlyView
   tools = undefined
   silent(); silent()
   timeline.disabled = true
@@ -154,7 +184,11 @@ try {
   silent(); silent()
   check('Timeline coordination can be disabled explicitly', (await preStep(10, 8)).messages.length === 1)
 
+  emit({ type: 'turn/start' })
   silent(); silent()
+  const finalOnly = { kind: 'enter', messages: [{ source: { kind: 'user' }, content: [{ type: 'text', text: '只给最终结果' }] }] }
+  const quiet = await events.preStep[0]({ agent: { session }, turn: 10, step: 9 }, async () => finalOnly)
+  check('pending human opt-out wins before same-step reminder injection', quiet === finalOnly)
   const blocked = { kind: 'stop', reason: 'approval-required' }
   const stopped = await events.preStep[0]({ agent: { session }, turn: 10, step: 9 }, async () => blocked)
   check('other plugin stop decisions pass through unchanged', stopped === blocked)
@@ -163,6 +197,93 @@ try {
   const combined = await events.preStep[0]({ agent: { session }, turn: 10, step: 10 }, async () => upstream)
   check('upstream context and decision fields survive reminder injection', combined.messages[0] === contextMessage && combined.marker === upstream.marker && combined.messages.length === 2)
   check('upstream message array is not mutated', upstream.messages.length === 1)
+  emit({ type: 'turn/start' })
+  silent(); silent()
+  const blocks = { source: { kind: 'user' }, content: [
+    { type: 'text', text: '只输出合法 JSON。' }, { type: 'text', text: '查一下每个模块的状态。' },
+  ] }
+  const followup = { source: { kind: 'user' }, content: [{ type: 'text', text: '包含全部子目录。' }] }
+  const pending = { kind: 'enter', messages: [blocks, followup] }
+  check('format constraint in an earlier text block suppresses the same step',
+    await events.preStep[0]({ agent: { session }, turn: 11, step: 3 }, async () => pending) === pending)
+  emit({ type: 'user/message', data: blocks })
+  emit({ type: 'user/message', data: followup })
+  check('the committed format constraint persists through tool calls', (await preStep(11, 4)).messages.length === 0)
+  emit({ type: 'turn/start' })
+  silent(); silent()
+  check('the next turn starts without the format constraint', (await preStep(12, 3)).messages.length === 1)
+  writeFileSync(SETTINGS_PATH, JSON.stringify({ schemaVersion: 2, enabled: true, everySteps: 6, coordinateTimeline: false }))
+  emit({ type: 'turn/start' })
+  silent(); silent()
+  const dispatch = isError => emit({ type: 'tool/ptc-dispatch', data: { isError } })
+  for (let i = 0; i < 5; i++) dispatch(false)
+  dispatch(true); dispatch(undefined)
+  emit({ type: 'tool/ptc-dispatch-start', data: { isError: false } })
+  check('failed, unconfirmed and starting PTC calls do not advance progress', (await preStep(13, 3)).messages.length === 0)
+  dispatch(false)
+  check('the host forwards successful PTC results', (await preStep(13, 3)).messages.length === 1)
+  check('an accepted PTC nudge is not repeated', (await preStep(13, 3)).messages.length === 0)
+  emit({ type: 'turn/start' })
+  userSays('检查当前实现')
+  const toolReply = name => emit({ type: 'assistant/message', data: { message: { content: [{ type: 'tool-call', name }] } } })
+  const readFile = file_path => emit({
+    type: 'tool/ptc-dispatch',
+    data: { name: 'read', arguments: { file_path }, isError: false, content: [{ type: 'text', text: 'PRIVATE_RESULT' }] },
+  })
+  toolReply('run_code')
+  toolReply('run_code')
+  for (let i = 0; i < 6; i++) readFile('PRIVATE_FILENAME.MD')
+  check('a PTC batch of docs allows one more step', (await preStep(14, 3)).messages.length === 0)
+  toolReply('run_code')
+  readFile('PRIVATE_FILENAME.js')
+  const readNudge = (await preStep(14, 4)).messages[0]?.content[0]?.text
+  check('PTC uses the inspection reminder without retaining file or result text', readNudge?.includes('刚读到') && !readNudge.includes('PRIVATE_'))
+  emit({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '发现了重复写入。' }, { type: 'tool-call', name: 'edit' }] } } })
+  check('a report with tools ends the current reminder', (await preStep(14, 5)).messages[0]?.content[0]?.text.includes('本次提醒已结束'))
+  emit({ type: 'turn/start' })
+  for (let i = 0; i < 6; i++) toolReply('read')
+  check('native reads use the same inspection reminder', (await preStep(15, 7)).messages[0]?.content[0]?.text === readNudge)
+  emit({ type: 'turn/start' })
+  toolReply('run_code')
+  emit({ type: 'tool/ptc-dispatch', data: { name: 'check', isError: false, content: [{ type: 'text', text: 'PRIVATE_RESULT' }] } })
+  toolReply('run_code')
+  for (let i = 0; i < 5; i++) readFile('PRIVATE_FILENAME.js')
+  const mixed = (await preStep(16, 3)).messages[0]?.content[0]?.text
+  check('PTC reads after earlier work keep the result cue without copying data', mixed?.includes('实际检查结果') && mixed.includes('只有摘要') && !mixed.includes('PRIVATE_'))
+  // A completed PTC dispatch says nothing about the underlying assertions.
+  // Keep both the aggregate and its (possibly partial) details out of the cue.
+  const guidance = main.text()
+  const ending = tail.text()
+  for (const failed of [0, 9]) {
+    emit({ type: 'turn/start' })
+    const fail = Array.from({ length: Math.min(failed, 6) }, (_, i) => ({ id: 'PRIVATE_CASE_' + i }))
+    const content = [{ type: 'text', text: JSON.stringify({ count: 9, failed, fail }) }]
+    for (let i = 0; i < 2; i++) {
+      toolReply('run_code')
+      for (let j = 0; j < 3; j++) {
+        emit({ type: 'tool/ptc-dispatch', data: { name: 'run_tests', isError: false, content } })
+      }
+      emit({ type: 'tool/result', data: { message: { isError: false, content } } })
+    }
+    const batch = (await preStep(17, 3)).messages
+    check(`stock PTC reminder is independent of test results (failed=${failed})`,
+      batch.length === 1 && batch[0].source.kind === 'stage-prose-nudge' &&
+      batch[0].content.length === 1 && batch[0].content[0].text === mixed &&
+      main.text() === guidance && tail.text() === ending)
+    for (const [name, expected] of [['read', readNudge], ['load_card', mixed]]) {
+      emit({ type: 'turn/start' })
+      for (let i = 0; i < 6; i++) {
+        toolReply(name)
+        emit({ type: 'tool/call', data: { name } })
+        emit({ type: 'tool/result', data: { message: { isError: false, content } } })
+      }
+      const native = (await preStep(18, 7)).messages
+      check(`stock native cue depends on tool type, not result (${name}, failed=${failed})`,
+        native.length === 1 && native[0].source.kind === 'stage-prose-nudge' &&
+        native[0].content.length === 1 && native[0].content[0].text === expected &&
+        main.text() === guidance && tail.text() === ending)
+    }
+  }
   const sideSession = { id: 'session-side-chat', header: { origin: 'user' } }
   events.session[0](sideSession, { type: 'turn/start' })
   const sideDecision = await events.preStep[0]({ agent: { session: sideSession }, turn: 1, step: 1 }, async () => ({ kind: 'enter', messages: [] }))
@@ -174,6 +295,8 @@ try {
   check('custom English tail retains the English output boundary', tail.text() === `Custom tail\n\n${PROGRESS_BOUNDARIES.en}`)
   writeFileSync(SETTINGS_PATH, JSON.stringify({ schemaVersion: 2, enabled: true, everySteps: 2, coordinateTimeline: false, tailReminder: '自定义尾部提醒', reminderEn: 'Custom progress instruction' }))
   check('custom Chinese tail retains the Chinese output boundary', tail.text() === `自定义尾部提醒\n\n${PROGRESS_BOUNDARIES.zh}`)
+  emit({ type: 'turn/start' })
+  userSays('Please check the release status')
   silent(); silent()
   const customReminder = await preStep(11, 3)
   check('custom reminder retains the output boundary', customReminder.messages[0]?.content[0]?.text === `Custom progress instruction\n\n${PROGRESS_BOUNDARIES.en}`)
@@ -181,7 +304,7 @@ try {
   emit({ type: 'user/message', data: { content: [{ type: 'text', text: '[attachment: notes.md]' }, { type: 'text', text: '请帮我核查发布状态' }], source: { kind: 'user' } } })
   silent(); silent()
   const zhMultiBlock = await preStep(12, 3)
-  check('multi-block user message uses last text block for Chinese language detection', zhMultiBlock.messages[0]?.content[0]?.text.endsWith(PROGRESS_BOUNDARIES.zh))
+  check('multi-block user message uses last text block for Chinese language detection', zhMultiBlock.messages[0]?.content[0]?.text.startsWith('（过程提醒）'))
 
   emit({ type: 'user/message', data: { content: [{ type: 'text', text: '附件上下文' }, { type: 'text', text: 'Please check the release status' }], source: { kind: 'user' } } })
   silent(); silent()
@@ -189,7 +312,8 @@ try {
   check('multi-block user message uses last text block for English language detection', enMultiBlock.messages[0]?.content[0]?.text.endsWith(PROGRESS_BOUNDARIES.en))
 
   const log = readFileSync(join(data, 'diagnostics.log'), 'utf8')
-  check('nudge logged', log.includes('nudge session=session-'))
+  check('nudge logged', log.includes('nudge session=main'))
+  check('no paths or results in the log', !log.includes('PRIVATE_'))
   check('no unexpected files in home', readdirSync(home).every(name => name === 'plugin-data'), readdirSync(home).join(','))
 
   check('JSON.stringify(decision) is lossless',

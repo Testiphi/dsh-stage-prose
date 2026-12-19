@@ -1,8 +1,8 @@
 {
   "name": "dsh-stage-prose",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "type": "module",
-  "description": "Live, non-intrusive progress updates every N silent steps during long DeepSeek Harness tasks, with auto-folding on completion and Timeline coordination.",
+  "description": "Brief progress updates in DeepSeek Harness conversations, with silent-step reminders, automatic folding and Timeline coordination.",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
     "dsh": ">=0.2.1-rc.3 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"

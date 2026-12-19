@@ -1,0 +1,14 @@
+run,phase,foldRequest,savedByEndReceipt,requestsStartingInPhase,fromSec,toSecUpper,end,asks,immediate,verified,updates,effective,firstEffectiveRequest,firstEffectiveAfterSec,usableExposureSecUpper
+dock,0,,,38,0,231,final,3,3,3,3,3,4,17.48..21.8,231
+sync,0,,,60,0,460.76,final,6,4,3,5,4,4,29.83..31.4,460.76
+stock,0,34,50601,34,0,56.07,fold,1,1,1,1,1,4,5.77..7.38,56.07
+stock,1,62,52350,28,56.07,98.05,fold,2,0,0,0,0,,,41.98
+stock,2,,,19,98.05,182,final,0,0,0,0,0,,,83.95
+roll,0,,,112,0,445.45,final,7,1,1,1,1,7,47.25..48.43,445.45
+stockR,0,34,51204,34,0,67.65,fold,1,1,1,1,1,4,6.94..8.22,67.65
+stockR,1,62,50744,28,67.65,125.36,fold,2,0,0,0,0,,,57.71
+stockR,2,,,14,125.36,159.19,final,0,0,0,0,0,,,33.83
+rollR,0,42,50013,42,0,81.51,fold,1,1,1,1,1,4,6.65..8,81.51
+rollR,1,77,51132,35,81.51,140.01,fold,1,1,1,1,1,43,0.18..1.75,58.5
+rollR,2,111,51255,34,140.01,201.06,fold,1,1,1,2,2,80,3.85..5.03,61.05
+rollR,3,,,18,201.06,261.97,final,1,0,0,0,0,,,60.91

@@ -1,3 +1,4 @@
+import { firstVisibleAt, hasReportedText, requestsSilence } from '../core/narration.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createProgressMiddleware, PROGRESS_BOUNDARIES } from 'dsh-stage-prose/progress'
@@ -87,7 +88,7 @@ test('DSH escalates across ignored reminders and caps at level three', () => {
         assert.equal(result.level, Math.min(3, i / everySteps))
         assert.equal(result.silent, i)
         assert.equal(result.trigger, 'steps')
-        if (result.level === 3) assert.match(result.instruction, /若还要调用工具/)
+        if (result.level === 3) assert.match(result.instruction, /若还需工具.*阻碍/)
         assert.equal(p.beforeStep('a'), null)
       }
     }
@@ -106,7 +107,7 @@ test('time fallback requires a new response and respects suppression and cooldow
   const first = p.beforeStep('a')
   assert.equal(first.trigger, 'time')
   assert.equal(first.level, 2)
-  assert.match(first.instruction, /If work remains/)
+  assert.match(first.instruction, /if continuing.*one confirmed result/i)
   ms += 90_000
   assert.equal(p.beforeStep('a'), null)
   p.endStep('a', silent)
@@ -336,4 +337,852 @@ test('invalid time overrides fall back to built-in defaults per field', () => {
   const fallback = p.beforeStep('a', { fallbackSeconds: NaN, cooldownSeconds: undefined })
   assert.equal(fallback.trigger, 'time')
   assert.equal(fallback.level, 2)
+})
+
+test('two unanswered strong reminders switch to timed reminders until visible prose', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 1 }, { tiered: true, now: () => ms })
+  p.startTurn('a')
+  for (const level of [1, 2, 3, 3]) {
+    p.endStep('a', silent)
+    assert.equal(p.beforeStep('a').level, level)
+  }
+  p.endStep('a', silent)
+  assert.equal(p.beforeStep('a'), null)
+  ms = 90000
+  assert.equal(p.beforeStep('a').trigger, 'time')
+  p.endStep('a', { hasVisibleText: true })
+  ms += 60000
+  p.endStep('a', silent)
+  assert.equal(p.beforeStep('a').level, 1)
+})
+
+test('narrow silence requests exclude quotes and ordinary restrictions', () => {
+  for (const text of ['本轮仅在最终答复中提供文字，途中只调用工具，不需要中间汇报。', '不要中途汇报', '请只给最终结果', 'No progress updates.', 'Final answer only.']) {
+    assert.equal(requestsSilence(text), true, text)
+  }
+  for (const text of ['修复“只给最终结果”的配置项', '最后列出结果', '不要改文件，正常汇报', '不要逐步汇报', 'Please report progress.']) {
+    assert.equal(requestsSilence(text), false, text)
+  }
+})
+
+test('explicit silence and output-only constraints take priority over progress', () => {
+  for (const text of [
+    '全部模块通过后给出总数。仅输出合法 JSON，键为 total，不要解释。',
+    '请只返回一个 JSON 对象。', '只给结果', '请保持静默。', '不要输出进度。',
+    '最终只输出 CSV', '只回复一个数字。', '请只输出代码，不附加解释。',
+    '请静默执行这次检查。', '只要最终结果', '请仅给出最终结论。', '只用 JSON 回复。',
+    'Please return JSON only.', 'Respond with a JSON object only.', 'Only send the final result.',
+    'Return only valid JSON.', 'Only output a JSON object.', 'JSON only.',
+    'Do not send progress updates.', 'Please give only the final result.',
+  ]) assert.equal(requestsSilence(text), true, text)
+  for (const text of [
+    '修复只返回 JSON 的接口', '测试“只输出代码”的选项', '只给结果页加个标题',
+    '只返回一个文件里的数据', '请保持静默模式的配置不变', '最终输出 JSON，先说明检查进展',
+    '请保持静默执行模式不变。', '请保留这个样例，‘只要结果’。',
+    'Return a JSON object.', 'Please output code.', 'Give the final response after a status update.',
+    'Support JSON only when requested.', 'Return only valid JSON files from the filter.',
+    'Update the `JSON only` test.', 'No changes to the progress reports.',
+  ]) assert.equal(requestsSilence(text), false, text)
+})
+
+test('DSH limits cumulative reminder text without resetting the budget after prose', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 1, cooldownSeconds: 0 }, { tiered: true, now: () => ms })
+  p.startTurn('long')
+  const sent = []
+  for (let i = 0; i < 500; i++) {
+    ms += 100000
+    p.endStep('long', { hasVisibleText: i % 5 === 4 })
+    const r = p.beforeStep('long')
+    if (r) sent.push(r.instruction)
+  }
+  assert.equal(sent.length, 8)
+  assert(Buffer.byteLength(sent.join('')) <= 2048)
+  assert.equal(sent.filter(x => x.includes(PROGRESS_BOUNDARIES.zh)).length, 0)
+  p.startTurn('long')
+  p.endStep('long', silent)
+  assert.equal(p.beforeStep('long', { reminderZh: '长'.repeat(800) }), null)
+  assert.equal(p.beforeStep('long').level, 1)
+  p.endStep('long', silent)
+  const custom = '测'.repeat(400)
+  assert.equal(p.beforeStep('long', { reminderZh: custom }).instruction, custom + '\n\n' + PROGRESS_BOUNDARIES.zh)
+  p.endStep('long', silent)
+  assert.equal(p.beforeStep('long', { reminderZh: custom }), null)
+})
+
+test('all stock DSH tiers allow silent continuation when there is no new evidence', () => {
+  const byLevel = {
+    1: /若还要用工具且有新发现.*实际检查结果.*只有摘要.*不推算总数或原因/,
+    2: /有新事实.*已查实.*保留关键条件.*没依据就继续操作/,
+    3: /能核实.*没有就直接继续.*不推测、不重复/,
+  }
+  for (const task of ['审查配置', 'Review settings']) {
+    const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => 0 })
+    p.startTurn('review')
+    p.userMessage('review', task)
+    for (let step = 1; step <= 15; step++) {
+      p.endStep('review', silent)
+      const reminder = p.beforeStep('review')
+      if (step % 3 || step > 12) assert.equal(reminder, null)
+      else {
+        const cue = reminder.language === 'zh' ? byLevel[reminder.level] : /one .*18 words.*silently/i
+        assert.match(reminder.instruction, cue)
+      }
+    }
+  }
+})
+
+test('a silent reply to a stock cue preserves the next chance to report for both tool modes', () => {
+  for (const ptc of [false, true]) {
+    const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => 0 })
+    p.startTurn('archive')
+    const sent = []
+    for (let step = 1; step <= 8; step++) {
+      const cue = p.beforeStep('archive')
+      if (cue) sent.push([step, cue.level, cue.trigger])
+      const name = step < 4 ? 'read' : 'check'
+      p.endStep('archive', { hasVisibleText: step === 7, tools: ptc ? ['run_code'] : [name] })
+      if (ptc) p.ptcResult('archive', { name })
+    }
+    assert.deepEqual(sent, [[4, 1, 'steps'], [7, 2, 'steps'], [8, 0, 'pause']])
+  }
+})
+
+test('a second stock cue leaves the final answer intact when no update was warranted', () => {
+  const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => 0 })
+  p.startTurn('archive')
+  for (let i = 0; i < 6; i++) {
+    if (i === 3) assert.equal(p.beforeStep('archive').level, 1)
+    p.endStep('archive', { ...silent, tools: ['read'] })
+  }
+  const second = p.beforeStep('archive')
+  assert.equal(second.level, 2)
+  assert.match(second.instruction, /没依据.*完成则正常答复/)
+  p.endStep('archive', { hasVisibleText: true, tools: [] })
+  assert.equal(p.beforeStep('archive'), null)
+  p.startTurn('archive')
+  assert.equal(p.beforeStep('archive'), null)
+})
+
+test('a saved Chinese length preference stays literal across read-only, mixed and escalated steps', () => {
+  const custom = '只汇报核实过的结果，限 15 字。'
+  const p = createProgressMiddleware({ everySteps: 1 }, { tiered: true, now: () => 0 })
+  p.startTurn('custom')
+  for (const tool of ['read', 'edit', 'run_code']) {
+    p.endStep('custom', { ...silent, tools: [tool] })
+    if (tool === 'run_code') p.ptcResult('custom', { name: 'read' })
+    const reminder = p.beforeStep('custom', { reminderZh: custom })
+    assert.equal(reminder.instruction, custom + '\n\n' + PROGRESS_BOUNDARIES.zh)
+  }
+  p.startTurn('custom')
+  p.endStep('custom', { ...silent, tools: ['read'] })
+  assert.match(p.beforeStep('custom').instruction, /刚读到.*只有规则或计划就直接用工具/)
+})
+
+test('500 silent responses keep the same tier and time schedule in both languages', () => {
+  for (const task of ['检查配置', 'Review settings']) {
+    let ms = 0
+    const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+    p.startTurn('long')
+    p.userMessage('long', task)
+    const steps = []
+    let bytes = 0
+    for (let step = 1; step <= 500; step++) {
+      const reminder = p.beforeStep('long')
+      if (reminder) {
+        steps.push(step)
+        bytes += Buffer.byteLength(reminder.instruction)
+      }
+      ms += 5000
+      p.endStep('long', silent)
+    }
+    assert.deepEqual(steps, [4, 7, 10, 13, 31, 49, 67, 85])
+    assert(bytes <= 2048)
+  }
+})
+
+test('a successful PTC batch can advance the first DSH nudge but fast batches cannot immediately advance another', () => {
+  const p = createProgressMiddleware({ everySteps: 6 }, { tiered: true, now: () => 0 })
+  p.startTurn('ptc')
+  p.endStep('ptc', silent)
+  for (let i = 0; i < 20; i++) p.ptcResult('ptc')
+  assert.equal(p.beforeStep('ptc'), null)
+  p.endStep('ptc', silent)
+  assert.equal(p.beforeStep('ptc', { enabled: false }), null)
+  assert.equal(p.beforeStep('ptc', { everySteps: 7 }), null)
+  assert.equal(p.beforeStep('ptc', { reminderZh: '我的提醒' }), null)
+  const first = p.beforeStep('ptc')
+  assert.equal(first.trigger, 'ptc')
+  assert.equal(first.level, 1)
+  assert.equal(first.silent, 2)
+  assert.equal(p.beforeStep('ptc'), null)
+  for (let i = 1; i <= 6; i++) {
+    p.endStep('ptc', silent)
+    for (let k = 0; k < 6; k++) p.ptcResult('ptc')
+    const r = p.beforeStep('ptc')
+    if (i < 6) assert.equal(r, null)
+    else assert.deepEqual([r.trigger, r.level, r.silent], ['steps', 2, 8])
+  }
+  p.startTurn('ptc')
+  p.endStep('ptc', silent)
+  p.endStep('ptc', silent)
+  for (let i = 0; i < 5; i++) p.ptcResult('ptc')
+  assert.equal(p.beforeStep('ptc'), null)
+  p.ptcResult('ptc')
+  assert.equal(p.beforeStep('ptc', { everySteps: 3 }).trigger, 'ptc')
+})
+
+test('PTC never counts as a model response or overrides timing, prose or another session', () => {
+  let now = 0
+  const p = createProgressMiddleware({ cooldownSeconds: 0 }, { tiered: true, now: () => now })
+  for (const id of ['deadline', 'reported', 'steps', 'other']) {
+    p.startTurn(id)
+    if (id === 'reported') p.endStep(id, { hasVisibleText: true })
+    p.endStep(id, silent)
+    p.endStep(id, silent)
+    if (id !== 'other') for (let i = 0; i < 6; i++) p.ptcResult(id)
+  }
+  assert.equal(p.beforeStep('other'), null)
+  assert.equal(p.beforeStep('reported'), null)
+  assert.equal(p.beforeStep('steps', { everySteps: 2 }).trigger, 'steps')
+  now = 90000
+  assert.equal(p.beforeStep('deadline').trigger, 'time')
+  const plain = createProgressMiddleware({ everySteps: 3 })
+  plain.endStep('other', silent)
+  plain.endStep('other', silent)
+  for (let i = 0; i < 20; i++) plain.ptcResult('other')
+  assert.equal(plain.beforeStep('other'), null)
+})
+
+test('one quiet continuation follows the first stock report with tools, even after a silent gap', () => {
+  for (const task of ['检查配置', 'Review settings']) {
+    for (const delay of [false, true]) {
+      let ms = 0
+      const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+      const report = { hasVisibleText: true, tools: ['run_code'] }
+      p.startTurn('review')
+      p.userMessage('review', task)
+      for (let i = 0; i < 3; i++) p.endStep('review', silent)
+      assert.equal(p.beforeStep('review').level, 1)
+      if (delay) {
+        p.endStep('review', silent)
+        assert.equal(p.beforeStep('review'), null)
+      }
+      ms += 30_000
+      p.endStep('review', report)
+      const hint = p.beforeStep('review')
+      assert.deepEqual([hint.trigger, hint.level, hint.silent], ['pause', 0, 0])
+      assert.match(hint.instruction, hint.language === 'en' ? /silently/ : /本次提醒已结束.*下次提醒前只调用工具.*不再写过程正文/)
+      assert.equal(p.beforeStep('review'), null)
+      p.endStep('review', report)
+      assert.equal(p.beforeStep('review'), null)
+      for (let i = 0; i < 3; i++) p.endStep('review', silent)
+      ms += 59_999
+      assert.equal(p.beforeStep('review'), null)
+      ms++
+      assert.equal(p.beforeStep('review').level, 1)
+      p.endStep('review', report)
+      assert.equal(p.beforeStep('review'), null)
+    }
+  }
+})
+
+test('a pause needs a stock request, continuing tools and active cooldown', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 1 }, { tiered: true, now: () => ms })
+  for (const id of ['none', 'custom', 'done', 'late', 'no cooldown', 'disabled', 'custom now', 'skipped']) {
+    p.startTurn(id)
+    if (id !== 'none') {
+      p.endStep(id, silent)
+      assert(p.beforeStep(id, id === 'custom' ? { reminderZh: '轻声提醒' } : {}))
+    }
+    p.endStep(id, { hasVisibleText: true, tools: id === 'done' ? [] : ['edit'] })
+    if (id === 'late') ms += 60_000
+    if (id === 'skipped') p.endStep(id, silent)
+    const settings = { 'no cooldown': { cooldownSeconds: 0 }, disabled: { enabled: false }, 'custom now': { reminderZh: '定制' } }
+    assert.equal(p.beforeStep(id, settings[id]), null, id)
+  }
+})
+
+test('the quiet continuation shares both turn caps with progress reminders', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 1 }, { tiered: true, now: () => ms })
+  const visible = { hasVisibleText: true, tools: ['edit'] }
+  for (const id of ['count', 'bytes']) {
+    p.startTurn(id)
+    const sent = []
+    if (id === 'bytes') {
+      // Fill the entire text budget with a custom message and the next stock tier.
+      p.startTurn('measure')
+      p.endStep('measure', silent)
+      p.beforeStep('measure')
+      p.endStep('measure', silent)
+      const tierTwo = p.beforeStep('measure').instruction
+      const remaining = 2048 - Buffer.byteLength('\n\n' + PROGRESS_BOUNDARIES.zh + tierTwo)
+      p.endStep(id, silent)
+      sent.push(p.beforeStep(id, { reminderZh: 'x'.repeat(remaining) }))
+    }
+    p.endStep(id, silent)
+    sent.push(p.beforeStep(id))
+    p.endStep(id, visible)
+    const hint = p.beforeStep(id)
+    if (id === 'bytes') {
+      const bytes = Buffer.byteLength(sent.map(r => r.instruction).join(''))
+      assert.equal(bytes, 2048)
+      assert.equal(hint, null)
+    } else {
+      assert.equal(hint.trigger, 'pause')
+      sent.push(hint)
+      for (let i = 0; i < 12; i++) {
+        ms += 100000
+        p.endStep(id, silent)
+        const nudge = p.beforeStep(id)
+        if (nudge) sent.push(nudge)
+      }
+      assert.equal(sent.length, 8)
+      assert(Buffer.byteLength(sent.map(r => r.instruction).join('')) <= 2048)
+    }
+  }
+})
+
+test('read-only text follows the observed tools without changing a user override', () => {
+  for (const [task, field, cue] of [['检查合并', 'reminderZh', /有新发现.*只说刚读到.*不推断测试结果.*直接用工具/], ['Review merges', 'reminderEn', /specific behavior.*just observed.*use tools silently/i]]) {
+    for (const [mode, latest, inspection] of [
+      ['native', ['glob', 'read', 'grep'], true], ['native', ['write', 'read'], false],
+      ['ptc', ['read', 'glob'], true], ['ptc', ['read', 'edit', 'read'], false],
+      ['ptc', [], false], ['native', ['unknown'], false],
+    ]) {
+      const p = createProgressMiddleware({ everySteps: 2 }, { tiered: true, now: () => 0 })
+      for (const id of ['built-in', 'custom']) {
+        p.startTurn(id)
+        p.userMessage(id, task)
+        p.endStep(id, silent)
+        p.endStep(id, { ...silent, tools: mode === 'ptc' ? ['run_code'] : latest })
+        if (mode === 'ptc') for (const name of latest) p.ptcResult(id, { name })
+        const r = p.beforeStep(id, id === 'custom' ? { [field]: 'MY TEXT' } : {})
+        assert.equal(r.level, 1)
+        if (id === 'custom') assert.equal(r.instruction, 'MY TEXT\n\n' + PROGRESS_BOUNDARIES[r.language])
+        else assert.equal(cue.test(r.instruction), inspection)
+      }
+    }
+  }
+})
+
+test('later reads never erase earlier work when selecting the first reporting cue', () => {
+  for (const mode of ['native', 'ptc']) {
+    for (const visible of [false, true]) {
+      const p = createProgressMiddleware({ everySteps: 2, cooldownSeconds: 0 }, { tiered: true, now: () => 0 })
+      const id = mode
+      p.startTurn(id)
+      p.endStep(id, { hasVisibleText: visible, tools: [mode === 'native' ? 'check' : 'run_code'] })
+      if (mode === 'ptc') p.ptcResult(id, { name: 'check' })
+      for (let i = 0; i < (visible ? 2 : 1); i++) p.endStep(id, { ...silent, tools: ['read'] })
+      const n = p.beforeStep(id)
+      assert.match(n.instruction, /实际检查结果.*只有摘要.*具体例子/)
+      assert.doesNotMatch(n.instruction, /刚读到|已通过/)
+      p.endStep(id, { hasVisibleText: true, tools: ['read'] })
+      p.endStep(id, { ...silent, tools: ['read'] })
+      p.endStep(id, { ...silent, tools: ['glob'] })
+      assert.match(p.beforeStep(id).instruction, /刚读到.*具体条件和现象/)
+    }
+  }
+})
+
+const receipt = '📦 [ACP] Compressed m00001–m00139 → 1 block(s), ~51324 tokens saved.] folded at 2026-12-17 09:16:54'
+
+test('only complete standalone fold receipts are excluded from assistant prose', () => {
+  const text = text => ({ type: 'text', text })
+  const old = receipt.split('] folded at')[0]
+  const multiple = receipt.replace('m00139', 'm00139, m00140–m00207').replace('1 block', '2 block')
+  const hidden = [null, { type: 'text', text: 3 }, { type: 'reasoning', text: 'internal' }, { type: 'tool-call', name: 'read' }]
+  assert.equal(hasReportedText({ content: [...hidden, text(' '), text(receipt), text(old), text(multiple)] }), false)
+  assert.equal(hasReportedText({ content: [text('  ' + old + '\r\n\n' + multiple + '\n')] }), false)
+  for (const report of [
+    '[ACP] 已核实配置冲突。', '📦 已核对 5 个包。', '> ' + receipt, receipt.slice(0, -1),
+    old + ']', old + ' 附件已保存。', '❌ [ACP] 压缩失败。', '📦 [ACP] Compressed m00001–m00002',
+    receipt + '（示例）', receipt.replace('tokens saved.', 'tokens saved. Unexpected warning'),
+    '检查通过。\n' + receipt, receipt + '\n还有 2 处待验证。',
+  ]) assert.equal(hasReportedText({ content: [text(report)] }), true, report)
+  const message = Object.freeze({ content: Object.freeze([text(receipt), text('已定位空值。'), ...hidden]) })
+  assert.equal(hasReportedText(message), true)
+  assert.equal(message.content[0].text, receipt)
+})
+
+test('a split fold receipt never supplies the start time of real progress', () => {
+  const delta = (text, time) => ({ type: 'chunk', chunk: { type: 'text-delta', text }, time })
+  for (let split = 0; split <= receipt.length; split++) {
+    const chunks = [delta('  \n' + receipt.slice(0, split), 2), {
+      type: 'text-chunks', time0: 5, texts: [receipt.slice(split), '\n', receipt + '\r\n'], dt: [10, 80],
+    }]
+    assert.equal(firstVisibleAt(chunks), undefined)
+    assert.equal(firstVisibleAt([...chunks, delta('已核实。', 123)]), 123)
+    assert.equal(firstVisibleAt([...chunks, delta('📦 剩两个包。', 125)]), 125)
+    assert.equal(firstVisibleAt([delta('完成导入。\n', 1), ...chunks]), 1)
+  }
+  assert.equal(firstVisibleAt([delta(receipt + '\n有一项冲突。', 26)]), 26)
+  const old = receipt.split('] folded at')[0]
+  assert.equal(firstVisibleAt([delta(old, 1), delta(' 附件已保存。', 2)]), 1)
+  assert.equal(firstVisibleAt([delta(old + '\n', 1), delta('状态已更新。', 25)]), 25)
+  assert.equal(firstVisibleAt([delta(receipt + '\n', 2), {
+    type: 'text-chunks', time0: 10, texts: [' ', '已验证。'], dt: [-1],
+  }]), undefined)
+  assert.equal(firstVisibleAt([delta('📦 [ACP] Compressed ', 1), delta('example', 9)]), 1)
+})
+
+test('only visible text chunks can supply a start time, including after leading whitespace', () => {
+  const hidden = [
+    { type: 'reasoning-chunks', time0: 1, texts: ['x'] },
+    { type: 'tool-call-chunks', time0: 2, texts: ['x'] },
+    { type: 'chunk', time: 3, chunk: { type: 'reasoning-delta', text: 'x' } },
+    { type: 'chunk', time: 4, chunk: { type: 'text-delta', text: '  ' } },
+  ]
+  const blocks = { type: 'text-chunks', time0: 5, texts: [' ', '\n', '说明', '。'], dt: [5, 7, 11] }
+  const single = { type: 'chunk', time: 50, chunk: { type: 'text-delta', text: '结果' } }
+  assert.equal(firstVisibleAt([...hidden, blocks, single]), 17)
+  assert.equal(firstVisibleAt([...hidden, single]), 50)
+  assert.equal(firstVisibleAt([...hidden, { ...blocks, dt: [1, -1] }]), undefined)
+  assert.equal(firstVisibleAt([...hidden, { ...blocks, dt: [] }]), undefined)
+  assert.equal(firstVisibleAt([null, {}, ...hidden]), undefined)
+  assert.equal(firstVisibleAt(undefined), undefined)
+})
+
+test('cooldown and fallback use the first visible time only within the current reporting interval', () => {
+  for (const visibleAt of [1001, 999, 20_001, 1.5, NaN, '1001', undefined]) {
+    let ms = 1000
+    const p = createProgressMiddleware({ everySteps: 6 }, { tiered: true, now: () => ms })
+    p.startTurn('t')
+    ms = 20_000
+    p.endStep('t', { hasVisibleText: true, tools: ['edit'], visibleAt })
+    const since = visibleAt === 1001 ? 1001 : ms
+    p.endStep('t', silent)
+    ms = since + 59_999
+    assert.equal(p.beforeStep('t', { everySteps: 1 }), null)
+    ms++
+    assert.equal(p.beforeStep('t'), null)
+    ms = since + 89_999
+    assert.equal(p.beforeStep('t'), null)
+    ms++
+    assert.equal(p.beforeStep('t').trigger, 'time')
+  }
+})
+
+test('after a report a fresh PTC batch may advance one request when the cooldown has elapsed', () => {
+  for (const n of [3, 6]) {
+    let ms = 0
+    const p = createProgressMiddleware({ everySteps: n }, { tiered: true, now: () => ms })
+    const batch = count => { for (let i = 0; i < count; i++) p.ptcResult('fix', { name: 'edit' }) }
+    p.startTurn('fix')
+    batch(6)
+    ms = 14_000
+    p.endStep('fix', { hasVisibleText: true, tools: ['run_code'], visibleAt: 4000 })
+    ms = 64_000
+    assert.equal(p.beforeStep('fix'), null)
+    p.endStep('fix', { ...silent, tools: ['run_code'] })
+    batch(5)
+    assert.equal(p.beforeStep('fix'), null)
+    batch(1)
+    ms--
+    assert.equal(p.beforeStep('fix'), null)
+    ms++
+    for (const opt of [{ enabled: false }, { cooldownSeconds: 0 }, { cooldownSeconds: 61 }, { everySteps: 7 },
+      { everySteps: 2 }, { reminderZh: '自定' }]) assert.equal(p.beforeStep('fix', opt), null)
+    const first = p.beforeStep('fix')
+    assert.deepEqual([first.trigger, first.level, first.silent], ['follow', 1, 1])
+    assert.equal(p.beforeStep('fix'), null)
+    p.endStep('fix', silent)
+    batch(10)
+    ms = 93_999
+    assert.equal(p.beforeStep('fix'), null)
+    ms++
+    assert.equal(p.beforeStep('fix').trigger, 'time')
+  }
+})
+
+test('a follow-up respects the one-minute floor, quiet hint, short deadlines and step priority', () => {
+  for (const [cooldown, fallback, steps, delay, expected] of [
+    [20, 90, 1, 59_999, null], [20, 90, 1, 60_000, 'follow'], [80, 90, 1, 79_999, null],
+    [80, 90, 1, 80_000, 'follow'], [60, 45, 1, 60_000, 'time'], [60, 90, 3, 60_000, 'steps'],
+    [60, 90, 0, 80_000, null],
+  ]) {
+    let ms = 0
+    const p = createProgressMiddleware({ everySteps: 3, cooldownSeconds: cooldown, fallbackSeconds: fallback }, { tiered: true, now: () => ms })
+    p.startTurn('fix')
+    for (let i = 0; i < 3; i++) p.endStep('fix', silent)
+    assert.equal(p.beforeStep('fix').trigger, 'steps')
+    p.endStep('fix', { hasVisibleText: true, tools: ['run_code'] })
+    assert.equal(p.beforeStep('fix').trigger, 'pause')
+    for (let i = 0; i < 6; i++) p.ptcResult('fix', { name: 'edit' })
+    for (let i = 0; i < steps; i++) p.endStep('fix', silent)
+    ms += delay
+    assert.equal(p.beforeStep('fix')?.trigger ?? null, expected)
+  }
+})
+
+test('steady work follows elapsed time across fast calls, slow calls and batches', () => {
+  for (const n of [3, 6]) {
+    for (const [stepMs, width, ptc, calls, at] of [
+      [1000, 1, false, 60, 60_000],
+      [5000, 1, false, 12, 60_000],
+      [8000, 1, false, 8, 64_000],
+      [21_000, 4, false, 12, 63_000],
+      [21_000, 4, true, 12, 63_000],
+      [21_000, 1, false, n === 3 ? 4 : 5, n === 3 ? 84_000 : 105_000],
+    ]) {
+      let ms = 0
+      const p = createProgressMiddleware({ everySteps: n }, { tiered: true, now: () => ms })
+      p.startTurn('work')
+      for (let i = 0; i < calls; i += width) {
+        const tools = ptc ? ['run_code'] : Array(width).fill('read')
+        p.endStep('work', { hasVisibleText: i === 0, tools })
+        for (const tool of tools) p.toolCall('work', tool)
+        if (ptc) for (let j = 0; j < width; j++) p.ptcResult('work', { name: 'read' })
+        ms += stepMs
+        const r = p.beforeStep('work')
+        if (ms < at) assert.equal(r, null)
+        else {
+          assert.equal(ms, at)
+          assert.equal(r.silent, i / width)
+          if (width > 1) assert.equal(r.trigger, 'follow')
+          assert.equal(p.beforeStep('work'), null)
+        }
+      }
+    }
+  }
+})
+
+test('native activity never counts PTC wrappers or crosses reporting intervals and sessions', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 6 }, { tiered: true, now: () => ms })
+  const calls = (id, name, count) => { for (let i = 0; i < count; i++) p.toolCall(id, name) }
+  p.startTurn('next')
+  p.startTurn('other')
+  calls('next', 'read', 8)
+  p.endStep('next', { hasVisibleText: true, tools: ['read'] })
+  p.endStep('other', { hasVisibleText: true, tools: ['read'] })
+  calls('other', 'read', 8)
+  calls('next', 'read', 7)
+  for (const name of ['run_code', ' ', null, undefined]) calls('next', name, 10)
+  for (let i = 0; i < 5; i++) p.ptcResult('next', { name: 'read' })
+  ms = 60_000
+  assert.equal(p.beforeStep('other'), null)
+  p.endStep('next', silent)
+  assert.equal(p.beforeStep('next'), null)
+  p.toolCall('next', 'edit')
+  for (const opt of [{ enabled: false }, { everySteps: 7 }, { everySteps: 2 }, { cooldownSeconds: 0 },
+    { cooldownSeconds: 61 }, { reminderZh: '自定文案' }]) assert.equal(p.beforeStep('next', opt), null)
+  const follow = p.beforeStep('next')
+  assert.deepEqual([follow.trigger, follow.silent, follow.level], ['follow', 1, 1])
+  p.endStep('next', silent)
+  calls('next', 'edit', 8)
+  assert.equal(p.beforeStep('next'), null)
+  p.endStep('next', { hasVisibleText: true, tools: ['read'] })
+  p.endStep('next', silent)
+  ms += 60_000
+  assert.equal(p.beforeStep('next'), null)
+  p.startTurn('other')
+  p.endStep('other', silent)
+  assert.equal(p.beforeStep('other'), null)
+  p.dispose('next')
+  calls('next', 'read', 8)
+  assert.equal(p.beforeStep('next'), null)
+})
+
+test('native batches preserve initial silence and normal deadline priority', () => {
+  for (const [n, duration, steps, expected] of [[6, 60, 2, null], [3, 60, 3, 'steps'], [6, 90, 2, 'time']]) {
+    let ms = 0
+    const p = createProgressMiddleware({ everySteps: n }, { tiered: true, now: () => ms })
+    p.startTurn('batch')
+    if (expected) p.endStep('batch', { hasVisibleText: true, tools: ['read'] })
+    for (let i = 0; i < steps; i++) {
+      p.endStep('batch', { hasVisibleText: false, tools: Array(8).fill('read') })
+      for (let j = 0; j < 8; j++) p.toolCall('batch', 'read')
+    }
+    ms = duration * 1000
+    assert.equal(p.beforeStep('batch')?.trigger ?? null, expected)
+  }
+})
+
+test('a slow unanswered first nudge needs a new successful PTC dispatch and gets one retry', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 6 }, { tiered: true, now: () => ms })
+  p.startTurn('slow')
+  p.endStep('slow', silent)
+  p.endStep('slow', silent)
+  for (let i = 0; i < 8; i++) p.ptcResult('slow', { name: 'read' })
+  ms = 5000
+  assert.equal(p.beforeStep('slow').trigger, 'ptc')
+  p.endStep('slow', silent)
+  ms = 50_000
+  assert.equal(p.beforeStep('slow'), null)
+  p.ptcResult('slow', { name: 'edit' })
+  ms--
+  assert.equal(p.beforeStep('slow'), null)
+  ms++
+  for (const opt of [{ enabled: false }, { everySteps: 7 }, { reminderZh: '自定' }]) assert.equal(p.beforeStep('slow', opt), null)
+  const retry = p.beforeStep('slow')
+  assert.deepEqual([retry.trigger, retry.level, retry.silent], ['slow', 2, 3])
+  p.endStep('slow', silent)
+  for (let i = 0; i < 10; i++) p.ptcResult('slow', { name: 'edit' })
+  ms += 45_000
+  assert.equal(p.beforeStep('slow'), null)
+  ms += 45_000
+  assert.equal(p.beforeStep('slow').trigger, 'time')
+})
+
+test('preliminary PTC reads can wait one extra response without postponing a step or time deadline', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 6 }, { tiered: true, now: () => ms })
+  for (const id of ['docs', 'mixed', 'steps', 'time']) {
+    p.startTurn(id)
+    p.endStep(id, silent)
+    p.endStep(id, silent)
+    for (let i = 0; i < 6; i++) p.ptcResult(id, { name: 'read', discovery: id !== 'mixed' || i !== 2 })
+  }
+  assert.equal(p.beforeStep('docs'), null)
+  p.endStep('docs', silent)
+  p.ptcResult('docs', { name: 'read', discovery: true })
+  assert.equal(p.beforeStep('docs').trigger, 'ptc')
+  assert.equal(p.beforeStep('mixed').trigger, 'ptc')
+  assert.equal(p.beforeStep('steps', { everySteps: 2 }).trigger, 'steps')
+  ms = 90_000
+  assert.equal(p.beforeStep('time').trigger, 'time')
+})
+
+test('a second PTC batch after an ignored nudge has a separate counter and a 15s floor', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 6 }, { tiered: true, now: () => ms })
+  const batch = n => { for (let i = 0; i < n; i++) p.ptcResult('long', { name: 'edit' }) }
+  p.startTurn('long')
+  p.endStep('long', silent)
+  p.endStep('long', silent)
+  batch(12)
+  ms = 32_000
+  assert.equal(p.beforeStep('long').trigger, 'ptc')
+  p.endStep('long', silent)
+  batch(5)
+  ms += 15_000
+  assert.equal(p.beforeStep('long'), null)
+  batch(1)
+  ms--
+  assert.equal(p.beforeStep('long'), null)
+  ms++
+  assert.equal(p.beforeStep('long', { enabled: false }), null)
+  assert.equal(p.beforeStep('long', { everySteps: 7 }), null)
+  assert.equal(p.beforeStep('long', { reminderZh: '我的提醒' }), null)
+  const second = p.beforeStep('long')
+  assert.deepEqual([second.trigger, second.level, second.silent], ['batch', 2, 3])
+  assert.equal(p.beforeStep('long'), null)
+  p.endStep('long', silent)
+  batch(12)
+  ms += 89_999
+  assert.equal(p.beforeStep('long'), null)
+  ms++
+  assert.equal(p.beforeStep('long').trigger, 'time')
+})
+
+test('time and step deadlines take precedence and a custom first nudge cannot prime an early second', () => {
+  for (const id of ['steps', 'time', 'custom', 'visible', 'new turn', 'disposed', 'slow interval', 'short interval']) {
+    let ms = 0
+    const n = id === 'slow interval' ? 7 : id === 'short interval' ? 2 : 3
+    const p = createProgressMiddleware({ everySteps: n, cooldownSeconds: 0 }, { tiered: true, now: () => ms })
+    p.startTurn(id)
+    for (let i = 0; i < n; i++) p.endStep(id, silent)
+    assert.equal(p.beforeStep(id, id === 'custom' ? { reminderZh: '原样保留' } : {}).trigger, 'steps')
+    if (id === 'visible') p.endStep(id, { hasVisibleText: true })
+    if (id === 'new turn') p.startTurn(id)
+    if (id === 'disposed') p.dispose(id)
+    for (let i = 0; i < (id === 'steps' ? 3 : 1); i++) p.endStep(id, silent)
+    for (let k = 0; k < 6; k++) p.ptcResult(id, { name: 'edit' })
+    ms = id === 'time' ? 90_000 : 30_000
+    assert.equal(p.beforeStep(id)?.trigger, ['steps', 'time'].includes(id) ? id : undefined, id)
+  }
+})
+
+test('replaying three slow repairs moves the reminder to a request that still used tools', () => {
+  // Recorded times in ms from turn start. Each row contains request time,
+  // commit time, first visible text, successful PTC operations and discovery.
+  // Stop at the first changed request. Later model behavior is unknown.
+  for (const { trace, rows, expected } of [
+    {
+      trace: 'coverage/h04',
+      rows: [[9, 1478, null, 1], [1957, 2819, null, 14], [2915, 54732, null, 2], [54850]],
+      expected: [[3, 'ptc', 1], [4, 'slow', 2]],
+    },
+    {
+      trace: 'coverage/v21',
+      rows: [[8, 3100, null, 2], [3688, 5498, null, 7, true], [5545, 6458, null, 8],
+        [6507, 8129, 7717, 2], [8183, 50185, null, 8], [50447, 86754, null, 2], [86936]],
+      expected: [[4, 'steps', 1], [5, 'pause', 0], [7, 'follow', 1]],
+    },
+    {
+      trace: 'cadence/a17',
+      rows: [[11, 1727, null, 1], [2456, 3337, null, 13], [3515, 4228, 3993, 1],
+        [4372, 12864, null, 6], [74407]],
+      expected: [[3, 'ptc', 1], [4, 'pause', 0], [5, 'follow', 1]],
+    },
+  ]) {
+    let ms = 0
+    const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+    const events = []
+    p.startTurn(trace)
+    for (const [idx, [start, commit, visibleAt, count, discovery]] of rows.entries()) {
+      ms = start
+      const r = p.beforeStep(trace)
+      if (r) events.push([idx + 1, r.trigger, r.level])
+      if (commit === undefined) break
+      ms = commit
+      p.endStep(trace, { hasVisibleText: visibleAt !== null, visibleAt, tools: ['run_code'] })
+      for (let j = 0; j < count; j++) p.ptcResult(trace, { name: 'read', discovery })
+    }
+    assert.deepEqual(events, expected, trace)
+  }
+})
+
+test('a long model call and stability check cannot be nudged mid-step or extend a quiet hint', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+  p.startTurn('soak')
+  for (let i = 0; i < 3; i++) p.endStep('soak', silent)
+  ms = 4721
+  assert.equal(p.beforeStep('soak').level, 1)
+  ms = 5900
+  p.endStep('soak', { hasVisibleText: true, visibleAt: 5450, tools: ['run_code'] })
+  assert.equal(p.beforeStep('soak').trigger, 'pause')
+  for (const t of [27_200, 33_900]) {
+    ms = t
+    p.endStep('soak', silent)
+    for (let j = 0; j < 6; j++) p.ptcResult('soak', { name: 'edit' })
+    assert.equal(p.beforeStep('soak'), null)
+  }
+  // A single request followed by a long tool leaves no intervening pre-step.
+  ms = 51_000
+  p.endStep('soak', silent)
+  ms = 112_207
+  p.ptcResult('soak', { name: 'check' })
+  const due = p.beforeStep('soak')
+  assert.deepEqual([due.trigger, due.level, due.silent], ['time', 2, 3])
+  assert.equal(p.beforeStep('soak'), null)
+})
+
+test('the observed long silent repair gets another chance before the final request', () => {
+  let ms = 0
+  const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+  p.startTurn('repair')
+  const sent = []
+  for (const [index, [t, count]] of [[10, 2], [3262, 17], [4132, 8], [36444, 2], [71064, 3], [78666, 0]].entries()) {
+    ms = t
+    const r = p.beforeStep('repair')
+    if (r) sent.push([index + 1, r.level, r.trigger])
+    p.endStep('repair', { hasVisibleText: count === 0, tools: count ? ['run_code'] : [] })
+    for (let i = 0; i < count; i++) p.ptcResult('repair', { name: 'read' })
+  }
+  assert.deepEqual(sent, [[3, 1, 'ptc'], [4, 2, 'batch']])
+})
+
+test('DSH includes an English boundary once and preserves the cue across tiers', () => {
+  const p = createProgressMiddleware({ everySteps: 1 }, { tiered: true, now: () => 0 })
+  for (const task of ['Check the merge', '检查合并', 'Review the checks']) {
+    p.startTurn('language')
+    p.userMessage('language', task)
+    for (let step = 1; step <= 3; step++) {
+      p.endStep('language', { ...silent, tools: ['read'] })
+      const r = p.beforeStep('language')
+      assert.equal(r.level, step)
+      assert.equal(r.instruction.includes(PROGRESS_BOUNDARIES.en), r.language === 'en' && step === 1)
+      assert.equal(r.instruction.includes(PROGRESS_BOUNDARIES.zh), false)
+      assert.equal(r.instruction.includes('Use English for English requests.'), r.language === 'en')
+    }
+  }
+})
+
+test('one post-report retry changes the built-in Chinese wording without spending an extra byte or step', () => {
+  for (const [request, custom] of [['检查归档', ''], ['Review the archive', ''], ['检查归档', '自定义进展']]) {
+    let ms = 0
+    const p = createProgressMiddleware({ everySteps: 3, ...(custom ? { reminderZh: custom } : {}) },
+      { tiered: true, now: () => ms })
+    const id = 'archive'
+    p.startTurn(id)
+    p.userMessage(id, request)
+    const sent = []
+    for (let step = 1; step <= 48; step++) {
+      ms = step < 5 ? step * 1000 : step < 44 ? 5000 + (step - 5) * 1400 : 65000 + (step - 44) * 1300
+      const cue = p.beforeStep(id)
+      if (cue) sent.push([step, cue])
+      assert.equal(p.beforeStep(id), null)
+      p.endStep(id, { hasVisibleText: step === 4, tools: ['run_code'] })
+      p.ptcResult(id, { name: step === 34 ? 'compress' : 'read' })
+    }
+    assert.deepEqual(sent.filter(([, r]) => r.level).map(([n, r]) => [n, r.level, r.silent]),
+      [[4, 1, 3], [44, 3, 39], [47, 3, 42]])
+    const first = sent.at(-2)[1].instruction
+    const retry = sent.at(-1)[1].instruction
+    if (!custom && request.startsWith('检查')) {
+      assert.match(first, /能核实/)
+      assert.match(retry, /有新证据.*一句正文.*一个新细节.*没有就继续.*正常答复/)
+      assert.equal(Buffer.byteLength(retry), Buffer.byteLength(first))
+    } else assert.equal(retry, first)
+    ms = 158899
+    assert.equal(p.beforeStep(id), null)
+    ms++
+    const later = p.beforeStep(id)
+    assert.equal(later.trigger, 'time')
+    assert.equal(later.instruction, first)
+    p.endStep(id, { hasVisibleText: true, tools: ['read'] })
+    for (let step = 1; step <= 10; step++) p.endStep(id, silent)
+    ms += 60000
+    assert.equal(p.beforeStep(id).instruction, first)
+  }
+})
+
+test('a multi-range compression receipt cannot suppress the next useful update', () => {
+  const fold = '📦 [ACP] Compressed m00001–m00013, m00015–m00066 → 2 block(s), ~50601 tokens saved.] folded at 2026-12-20 02:03:58'
+  const text = value => ({ type: 'text', text: value })
+  assert.equal(hasReportedText({ content: [text(fold)] }), false)
+  assert.equal(hasReportedText({ content: [text(fold + '\n已确认整箱数算多一箱。')] }), true)
+  assert.equal(firstVisibleAt([{ type: 'text-chunks', time0: 12,
+    texts: [fold.slice(0, 28), fold.slice(28), '\n', '已确认整箱数算多一箱。'], dt: [2, 2, 5] }]), 21)
+})
+
+// Desktop request starts rounded to 100 ms. The last request is the final
+// answer. Fix public prose at the midpoint of its request to replay timing,
+// without depending on a network call, host profile or recorded content.
+test('Desktop schedules survive both tool-only compression and visible receipt lines', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const fixtures = JSON.parse(await readFile(new URL('./fixtures/workbuddy-fold-timing.json', import.meta.url), 'utf8'))
+  for (const run of fixtures) {
+    const { task, requestMs, compressionRequests, progressRequests, searchesAtEnd } = run
+    const firstSearch = requestMs.length - searchesAtEnd.length
+    for (const visibleReceipt of [false, true]) {
+      let ms = 0
+      const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms })
+      p.startTurn(task)
+      p.userMessage(task, '审查这批归档。')
+      const sent = []
+      let bytes = 0
+      for (let i = 0; i < requestMs.length; i++) {
+        ms = requestMs[i]
+        const step = i + 1
+        const cue = p.beforeStep(task)
+        if (cue) {
+          sent.push([step, cue.level, cue.trigger, cue.silent])
+          bytes += Buffer.byteLength(cue.instruction)
+        }
+        if (step === requestMs.length) break
+        const compressed = compressionRequests.includes(step)
+        const prose = progressRequests.includes(step)
+        const content = [{ type: 'tool-call', name: 'run_code' }]
+        if (compressed && visibleReceipt) content.unshift({ type: 'text', text: receipt })
+        if (prose) content.unshift({ type: 'text', text: '该配置的实际值与预期不符。' })
+        const visibleAt = prose ? (ms + requestMs[step]) / 2 : undefined
+        ms = requestMs[step]
+        p.endStep(task, { hasVisibleText: hasReportedText({ content }), tools: ['run_code'], visibleAt })
+        const searches = searchesAtEnd[step - firstSearch] ?? 0
+        const name = compressed ? 'compress' : searches ? 'search_context' : 'read'
+        for (let n = 0; n < (searches || 1); n++) p.ptcResult(task, { name, discovery: name === 'read' })
+      }
+      assert.deepEqual(sent, run.expectedReminders, task)
+      assert.ok(sent.length <= 8 && bytes <= 2048)
+    }
+  }
 })
