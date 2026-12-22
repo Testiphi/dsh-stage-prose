@@ -29,13 +29,14 @@ test('compact DSH defaults apply to old templates without rewriting files or ove
   assert.match(fresh.settings.tailReminder, /历史提醒已经失效/)
   const settings = JSON.stringify({ schemaVersion: 2, everySteps: 3, reminderZh: '自定提醒' })
   writeFileSync(config.settingsPath, settings)
-  for (const ref of ['c41f335', '00f93a2', '1.0.3', '1.0.4', '1.0.5-dev.8', '1.0.5-dev.10', '1.0.5-dev.11', '1.0.5-dev.13', '1.0.5-dev.16', '1.0.5-dev.19', '1.0.5-dev.20']) {
+  for (const ref of ['c41f335', '00f93a2', '1.0.3', '1.0.4', '1.0.5-dev.8', '1.0.5-dev.10', '1.0.5-dev.11', '1.0.5-dev.13', '1.0.5-dev.16', '1.0.5-dev.19', '1.0.5-dev.20', '1.0.5']) {
     const legacy = '\uFEFF' + readFileSync(new URL('./fixtures/guidance-' + ref + '.md', import.meta.url), 'utf8').replace(/\r?\n/g, '\r\n')
     writeFileSync(config.guidancePath, legacy)
     const view = editor.read()
     assert.equal(view.guidance, config.defaultGuidance)
     assert.equal(config.readGuidance(), view.guidance.trim())
     assert.match(view.guidance, /只说一件从原任务看不出来的新事实/)
+    assert.match(view.guidance, /process reminder.*只在当前一步有效/)
     assert.match(view.guidance, /仍需工具且有新事实/)
     assert.match(view.guidance, /只读过.*别扩大结论/)
     assert.match(view.guidance, /测试结论须有运行结果支持/)
@@ -68,14 +69,16 @@ test('file editor migrates, preserves custom fields, validates writes, and detec
   let state = editor.read()
   assert.equal(state.settings.everySteps, 7)
   assert.equal(state.settings.retainProse, false)
+  assert.equal(state.settings.compactAcp, true)
   const backup = readdirSync(config.dir).find(name => name.endsWith('.bak'))
   assert.equal(readFileSync(join(config.dir, backup), 'utf8'), original)
-  state = editor.saveSettings({ revision: state.settingsRevision, patch: { enabled: false, everySteps: 2, reminderZh: '正在检查。' } })
+  state = editor.saveSettings({ revision: state.settingsRevision, patch: { enabled: false, compactAcp: false, everySteps: 2, reminderZh: '正在检查。' } })
   assert.equal(config.readSettings().everySteps, 2)
   assert.equal(config.readSettings().enabled, false)
+  assert.equal(config.readSettings().compactAcp, false)
   assert.equal(JSON.parse(readFileSync(config.settingsPath, 'utf8')).custom, 'preserve')
   const before = readFileSync(config.settingsPath, 'utf8')
-  for (const patch of [{ everySteps: 0 }, { everySteps: 2.5 }, { everySteps: 51 }, { enabled: 'false' }, { path: '../outside' }]) {
+  for (const patch of [{ everySteps: 0 }, { everySteps: 2.5 }, { everySteps: 51 }, { enabled: 'false' }, { compactAcp: 1 }, { path: '../outside' }]) {
     assert.throws(() => editor.saveSettings({ revision: state.settingsRevision, patch }), { code: 'INVALID_INPUT' })
     assert.equal(readFileSync(config.settingsPath, 'utf8'), before)
   }

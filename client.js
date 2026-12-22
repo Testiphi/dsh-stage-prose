@@ -18,11 +18,177 @@ window.__ModuleLoader__.load({
           return () => retentionStyle?.remove()
         }, 'stage-prose.styles')
         ctx.inject?.(['slots', 'locale', 'connection', 'configForms'], scope => {
+          let restoreAcp
+          const installReceipts = function installReceiptView(classify, locale, css) {
+  const row = '[data-chat-flow-kind="assistant-step"][data-chat-group-part="response"]'
+  const tool = '[data-chat-flow-kind="tool-call"]'
+  const settled = '[data-text-interaction-source]:not([data-markdown-variant]) > p'
+  // Before the step commits, Markdown has no text-interaction source. Limit
+  // preview to its direct paragraphs and recheck on settlement or interruption.
+  const streaming = '[data-streaming="true"] > div > div:not([data-markdown-variant]) > p'
+  const marked = 'p[data-dsh-stage-acp]'
+  const toggle = 'button[data-dsh-stage-acp-toggle]'
+  const style = document.createElement('style')
+  style.id = 'dsh-stage-prose-acp'
+  style.textContent = css
+  document.head.append(style)
+
+  function update(p, receipt) {
+    const previous = p.previousElementSibling
+    let button = previous?.matches(toggle) ? previous : null
+    if (!receipt?.skipped) {
+      button?.remove()
+      if (receipt) p.dataset.dshStageAcp = 'success'
+      else if (p.hasAttribute('data-dsh-stage-acp')) delete p.dataset.dshStageAcp
+      return
+    }
+    if (!button) {
+      button = document.createElement('button')
+      button.type = 'button'
+      button.dataset.dshStageAcpToggle = ''
+      button.setAttribute('aria-expanded', 'false')
+      // DSH reopens a completed turn if its process contains the focused element.
+      // Preserve the composer's focus for pointer clicks, and keep keyboard access.
+      button.onmousedown = event => { if (event.button === 0) event.preventDefault() }
+      button.onclick = () => button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'))
+      p.before(button)
+    }
+    p.dataset.dshStageAcp = 'overlap'
+    const n = receipt.skipped
+    const label = locale.getSnapshot().active.startsWith('zh')
+      ? '上下文已压缩，跳过 ' + n + ' 个重叠区间'
+      : 'Context compressed, skipped ' + n + ' overlapping range' + (n === 1 ? '' : 's')
+    if (button.textContent !== label) button.textContent = label
+  }
+
+  // Markdown may join adjacent receipts. Leave the entire paragraph alone
+  // if it also contains prose, formatting or any unrecognized warning.
+  function notices(text) {
+    let skipped = 0
+    for (const line of text.trim().split('\n')) {
+      const receipt = classify(line.trim())
+      if (!receipt) return
+      skipped += receipt.skipped
+    }
+    return { skipped }
+  }
+
+  function isIntermediate(step) {
+    if (step.hasAttribute('data-turn-process-member')) return true
+    // All replies and Verbose can keep responses outside the process. Require
+    // a tool in this turn, either as a separate row or in the next group.
+    const sibling = step.nextElementSibling
+    const next = sibling?.matches('[data-step-process]')
+      ? sibling.querySelector('[data-step-process-content] > [data-chat-flow-kind]')
+      : sibling
+    return next?.matches(tool) && step.dataset.chatTurn && step.dataset.chatTurn === next.dataset.chatTurn
+  }
+
+  function check(p) {
+    if (!p.isConnected) return
+    const step = p.closest('[data-chat-flow-kind]')
+    const plain = step?.matches(row) && !p.childElementCount &&
+      (p.matches(streaming) || (p.matches(settled) && isIntermediate(step)))
+    update(p, plain ? notices(p.textContent) : undefined)
+  }
+
+  // A long streamed answer may append one paragraph at a time. Only revisit
+  // an earlier paragraph if its text, eligibility or adjacent control changed.
+  function candidate(p) {
+    return p.hasAttribute('data-dsh-stage-acp') || p.firstChild?.data?.trimStart().startsWith('📦')
+  }
+  function collect(root, pending) {
+    if (root?.nodeType !== 1) return
+    if (root.tagName === 'P') {
+      if (candidate(root)) pending.add(root)
+    } else if (root.childElementCount) {
+      for (const p of root.querySelectorAll('p')) if (candidate(p)) pending.add(p)
+    }
+  }
+  function scan() {
+    for (const p of document.querySelectorAll(row + ' p')) if (candidate(p)) check(p)
+  }
+  const observer = new MutationObserver(records => {
+    const pending = new Set()
+    function preceding(previous) {
+      if (previous?.matches?.(row) && !previous.hasAttribute('data-turn-process-member')) collect(previous, pending)
+    }
+    for (const record of records) {
+      if (record.type === 'characterData') {
+        const p = record.target.parentElement
+        if (p?.tagName === 'P' && candidate(p)) pending.add(p)
+        continue
+      }
+      const el = record.target
+      if (record.type === 'attributes') {
+        collect(el, pending)
+        if (record.attributeName === 'data-chat-flow-kind' || record.attributeName === 'data-chat-turn') {
+          preceding((el.closest('[data-step-process]') ?? el).previousElementSibling)
+        }
+        continue
+      }
+      if (el.tagName === 'P') {
+        collect(el, pending)
+        continue
+      }
+      const previous = record.previousSibling
+      // A removed warning can expose an unrelated success paragraph.
+      // Only keep the control beside its own overlap notice.
+      if (previous?.matches?.(toggle) && previous.nextElementSibling?.dataset.dshStageAcp !== 'overlap') {
+        previous.remove()
+      }
+      if (record.nextSibling?.dataset?.dshStageAcp === 'overlap' && !record.nextSibling.previousElementSibling?.matches(toggle)) {
+        pending.add(record.nextSibling)
+      }
+      preceding(previous)
+      if (el.hasAttribute('data-step-process-content')) preceding(el.closest('[data-step-process]')?.previousElementSibling)
+      for (const node of record.addedNodes) collect(node, pending)
+    }
+    pending.forEach(check)
+  })
+  observer.observe(document.documentElement, {
+    subtree: true, childList: true, characterData: true,
+    attributeFilter: ['data-streaming', 'data-markdown-variant', 'data-text-interaction-source', 'data-chat-group-part', 'data-chat-flow-kind', 'data-chat-turn', 'data-turn-process-member'],
+  })
+  const unsubscribe = locale.subscribe(scan)
+  scan()
+  return () => {
+    observer.disconnect()
+    unsubscribe()
+    document.querySelectorAll(toggle).forEach(button => button.remove())
+    document.querySelectorAll(marked).forEach(p => delete p.dataset.dshStageAcp)
+    style.remove()
+  }
+}
+          const classify = function foldReceipt(line) {
+  if (!line.startsWith('📦 [ACP] Compressed ')) return
+  // 0.1.216 strips the closing bracket. 0.1.219 appends a timestamp after it.
+  const body = line.replace(/\] folded at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/u, '')
+  const match = /^📦 \[ACP\] Compressed m\d{5,}–m\d{5,}(?:, m\d{5,}–m\d{5,})* → [1-9]\d* block\(s\), ~\d+ tokens saved\.(?: (.+))?$/u.exec(body)
+  if (!match) return
+  if (!match[1]) return { skipped: 0 }
+  const warnings = match[1].split(/; (?=Skipped range )/u)
+  const overlap = /^Skipped range \(m\d{5,}\.\.m\d{5,}\) — overlaps an earlier range in the batch; the earlier range takes precedence\. Keep ranges disjoint\.$/u
+  if (warnings.every(warning => overlap.test(warning))) return { skipped: warnings.length }
+}
+          function applyDisplay(settings) {
+            applyRetention(settings?.retainProse === true)
+            if (settings?.compactAcp === true) {
+              restoreAcp ??= installReceipts(classify, scope.locale, "[data-chat-flow-kind=\"assistant-step\"][data-chat-group-part=\"response\"]:has([data-text-interaction-source]:only-child > p[data-dsh-stage-acp=\"success\"]:only-child) {\n  margin-block-start: 0;\n}\n[data-chat-flow-kind=\"assistant-step\"][data-chat-group-part=\"response\"] :is(\n  p[data-dsh-stage-acp=\"success\"],\n  button[data-dsh-stage-acp-toggle][aria-expanded=\"false\"] + p[data-dsh-stage-acp=\"overlap\"]\n) {\n  display: none;\n}\nbutton[data-dsh-stage-acp-toggle] {\n  display: inline-flex;\n  align-items: center;\n  gap: .45em;\n  font: inherit;\n  font-size: .92em;\n  color: inherit;\n  opacity: .78;\n  border: 0;\n  background: none;\n  padding: 0;\n  cursor: pointer;\n}\nbutton[data-dsh-stage-acp-toggle]:is(:hover, :focus-visible) {\n  opacity: 1;\n}\nbutton[data-dsh-stage-acp-toggle]::before {\n  content: '';\n  width: .4em;\n  height: .4em;\n  border: solid currentColor;\n  border-width: 0 1.5px 1.5px 0;\n  transform: rotate(-45deg);\n}\nbutton[data-dsh-stage-acp-toggle][aria-expanded=\"true\"]::before {\n  transform: rotate(45deg);\n}\n")
+            } else {
+              restoreAcp?.()
+              restoreAcp = undefined
+            }
+          }
+          scope.effect(() => {
+            applyDisplay(globalThis.__DSH_STAGE_PROSE__)
+            return () => restoreAcp?.()
+          }, 'stage-prose.receipts')
           let Switch
           try { Switch = require('@deepseek-ai/dsh-client-ui-primitives/client').Switch } catch { /* Older clients use a checkbox. */ }
-          (function installSettingsPage(ctx, React, Switch, applyRetention, css) {
+          (function installSettingsPage(ctx, React, Switch, applyDisplay, css) {
   const h = React.createElement
-  const { useEffect, useRef, useState, useSyncExternalStore } = React
+  const { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } = React
   const words = {
     zh: {
       summary: '调整进度提醒、正文保留和提示词。', common: '提醒频率', display: '显示与协同', reset: '恢复默认频率', steps: '步', seconds: '秒', advanced: '高级设置',
@@ -30,13 +196,14 @@ window.__ModuleLoader__.load({
       everySteps: '连续静默步数', cooldownSeconds: '汇报后冷却', fallbackSeconds: '时间兜底',
       preview: (n, f, c) => '连续静默 ' + [n, 2*n, 3*n].join('、') + ' 步后逐级提醒。' + (n >= 3 && n <= 6 ? 'PTC 批量操作可提前触发内置提醒。首条无回应时可提前再提醒一次，长批次结束后，PTC 和原生工具都可在冷却期外提前提醒。' : '') + '满 ' + f + ' 秒可在下一步提前提醒。' + (c ? '汇报后暂停提醒 ' + c + ' 秒。' : '汇报后不冷却。'),
       retainProse: '完成后保留阶段正文', retainProseHint: '关闭时沿用 DSH 设置',
+      compactAcp: '精简 ACP 压缩通知', compactAcpHint: '隐藏过程中的压缩成功通知。重叠区间可展开查看，其他警告和错误照常显示。',
       coordinateTimeline: '与 Timeline 协同', coordinateTimelineHint: '在支持 Timeline 的会话中交由它提醒，避免重复。',
       debugLog: '调试日志', debugLogHint: '在插件数据目录记录挂载和提醒事件。',
       tailReminder: '尾部进度指导', reminderZh: '中文静默提醒', reminderEn: '英文静默提醒',
       customHint: '自定义文案用于所有级别。留空并保存可恢复分级文案。', textHint: '留空并保存可恢复默认文案。', guidance: '主提示词 guidance.md',
       guidanceHint: '单独保存指导文本。空文本使用内置指导，手动文件编辑仍然有效。',
       save: '保存设置', saveGuidance: '保存主提示词', reload: '重新读取', loading: '正在读取配置…',
-      saved: '设置已保存，后续步骤生效。正文显示开关已应用到当前页面。',
+      saved: '设置已保存，后续步骤生效。显示设置已应用到当前页面。',
       guidanceSaved: '主提示词已保存，后续请求生效。', external: '文件已有其他修改。请重新读取后再保存，当前草稿已保留。',
       invalid: '请输入范围内的整数。', failed: '操作失败，请检查文件权限和连接后重试。',
       invalidFile: '配置文件无法解析，请修复 settings.json 后重新读取。',
@@ -52,13 +219,14 @@ window.__ModuleLoader__.load({
       everySteps: 'Consecutive silent steps', cooldownSeconds: 'After an update', fallbackSeconds: 'Time fallback',
       preview: (n, f, c) => 'Escalate after ' + [n, 2*n, 3*n].join(', ') + ' silent steps. ' + (n >= 3 && n <= 6 ? 'PTC batches can advance a built-in reminder and one retry. PTC or native batches can also advance an update after cooldown. ' : '') + 'After ' + f + 's the next step can trigger an earlier reminder. Pause for ' + c + 's after an update.',
       retainProse: 'Keep stage text after completion', retainProseHint: 'When off, follow DSH settings',
+      compactAcp: 'Compact ACP compression notices', compactAcpHint: 'Hide routine successes during a task. Expand overlapping ranges for details. Other warnings and errors stay visible.',
       coordinateTimeline: 'Coordinate with Timeline', coordinateTimelineHint: 'Let Timeline own maintenance reminders in supported sessions.',
       debugLog: 'Diagnostic log', debugLogHint: 'Record mount and reminder events in the plugin data directory.',
       tailReminder: 'Tail guidance', reminderZh: 'Chinese silent-step reminder', reminderEn: 'English silent-step reminder',
       customHint: 'Custom text applies to every level. Save an empty field to restore escalation.', textHint: 'Saving an empty field restores its built-in wording.', guidance: 'Main prompt guidance.md',
       guidanceHint: 'Save guidance separately. Empty text uses built-in guidance. Manual file edits remain supported.',
       save: 'Save settings', saveGuidance: 'Save main prompt', reload: 'Reload files', loading: 'Reading configuration…',
-      saved: 'Settings saved for subsequent steps. Prose visibility is updated on this page.',
+      saved: 'Settings saved for subsequent steps. Display settings applied to this page.',
       guidanceSaved: 'Main prompt saved for subsequent requests.', external: 'The file changed elsewhere. Reload before saving. Your draft has been retained.',
       invalid: 'Enter whole numbers within the indicated ranges.', failed: 'The operation failed. Check file permissions and the connection, then retry.',
       invalidFile: 'Fix the invalid settings.json file, then reload.', unsupported: 'The configuration version is newer than this editor supports.',
@@ -79,18 +247,27 @@ window.__ModuleLoader__.load({
   const subscribeNative = listener => nativeForm ? nativeForm.subscribe(listener) : () => {}
   const readNative = () => nativeForm ? nativeForm.getSnapshot() : emptyNative
 
-  function Editor() {
+  // DSH can replace the whole client module while a form is open. The
+  // connection survives that reload. Never share drafts across connections,
+  // settings slots or windows, and never write a draft to browser storage.
+  const handoffs = globalThis[Symbol.for('dsh-stage-prose.settings.v1')] ??= new WeakMap()
+  const connection = ctx.connection
+  const recent = handoffs.get(connection) ?? new Map()
+  function Editor({ place = 'settings.section' }) {
     const locale = useSyncExternalStore(subscribeLocale, readLocale)
     const t = words[locale.active.startsWith('zh') ? 'zh' : 'en']
     const native = useSyncExternalStore(subscribeNative, readNative).value
-    const [settings, setSettings] = useState(null)
-    const [draft, setDraft] = useState(null)
-    const [guidance, setGuidance] = useState(null)
-    const [guidanceDraft, setGuidanceDraft] = useState('')
-    const [status, setStatus] = useState({})
-    const [busy, setBusy] = useState(false)
-    const [message, setMessage] = useState('')
-    const [error, setError] = useState('')
+    const previous = recent.get(place)
+    const [settings, setSettings] = useState(previous?.settings ?? null)
+    const [draft, setDraft] = useState(previous?.draft ?? null)
+    const [guidance, setGuidance] = useState(previous?.guidance ?? null)
+    const [guidanceDraft, setGuidanceDraft] = useState(previous?.guidanceDraft ?? '')
+    const [status, setStatus] = useState(previous?.status ?? {})
+    const [advanced, setAdvanced] = useState(previous?.advanced ?? false)
+    const [pending, setPending] = useState(previous?.pending ?? null)
+    const busy = pending !== null
+    const [message, setMessage] = useState(previous?.message ?? '')
+    const [error, setError] = useState(previous?.error ?? '')
     const alive = useRef(false)
     const abort = useRef(null)
     const reading = useRef(false)
@@ -99,12 +276,27 @@ window.__ModuleLoader__.load({
     const editing = useRef(false)
     editing.current = busy || settingsDirty || guidanceDirty
 
+    const snapshot = useRef({}).current
+    useLayoutEffect(() => {
+      Object.assign(snapshot, { settings, draft, guidance, guidanceDraft, status, advanced, message, error, pending })
+    })
+    useLayoutEffect(() => {
+      handoffs.set(connection, recent)
+      clearTimeout(recent.get(place)?.expiry)
+      recent.set(place, snapshot)
+      return () => {
+        snapshot.expiry = setTimeout(() => {
+          if (recent.get(place) === snapshot) recent.delete(place)
+        }, 3000)
+      }
+    }, [place, snapshot])
+
     function reportError(problem) {
       const labels = { CONFLICT: t.external, INVALID_INPUT: t.invalid, INVALID_FILE: t.invalidFile, UNSUPPORTED_VERSION: t.unsupported }
       setError(labels[problem.code] ?? t.failed)
     }
-    async function request(endpoint, payload) {
-      const result = await ctx.connection.rpc.call('/api', 'dsh-stage-prose/' + endpoint, payload, abort.current.signal)
+    async function request(endpoint, payload, signal) {
+      const result = await connection.rpc.call('/api', 'dsh-stage-prose/' + endpoint, payload, signal)
       if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
       return result.value
     }
@@ -114,13 +306,13 @@ window.__ModuleLoader__.load({
       setGuidance({ text: next.guidance, revision: next.guidanceRevision })
       setGuidanceDraft(next.guidance)
       setStatus(next.status)
-      applyRetention(next.settings.retainProse)
+      applyDisplay(next.settings)
     }
     async function reload(force = false) {
       if (reading.current) return
       reading.current = true
       try {
-        const next = await request('read', {})
+        const next = await request('read', {}, abort.current.signal)
         if (alive.current && (force || !editing.current)) { accept(next); setError('') }
       } catch (problem) {
         if (alive.current) reportError(problem)
@@ -129,7 +321,8 @@ window.__ModuleLoader__.load({
     useEffect(() => {
       alive.current = true
       abort.current = new AbortController()
-      reload()
+      if (!editing.current) reload()
+      else if (settings) applyDisplay(settings.value)
       const timer = setInterval(() => { if (!editing.current && !document.hidden) reload() }, 5000)
       const focus = () => { if (!editing.current) reload() }
       window.addEventListener('focus', focus)
@@ -140,27 +333,35 @@ window.__ModuleLoader__.load({
       setDraft(previous => ({ ...previous, [key]: value }))
       setMessage('')
     }
-    async function saveSettings(event) {
+    // Hand over the result of an explicit save, never resubmit it on mount.
+    function save(endpoint, payload) {
+      setError(''); setMessage('')
+      setPending(request(endpoint, payload).then(next => ({ endpoint, next }), problem => ({ problem })))
+    }
+    useEffect(() => {
+      if (!pending) return
+      let active = true
+      pending.then(({ endpoint, next, problem }) => {
+        if (!active) return
+        setPending(null)
+        if (problem) reportError(problem)
+        else if (endpoint === 'save-settings') {
+          setSettings({ value: next.settings, revision: next.settingsRevision }); setDraft(next.settings); setStatus(next.status)
+          applyDisplay(next.settings); setMessage(t.saved)
+        } else {
+          setGuidance({ text: next.guidance, revision: next.guidanceRevision }); setGuidanceDraft(next.guidance); setMessage(t.guidanceSaved)
+        }
+      })
+      return () => { active = false }
+    }, [pending])
+    function saveSettings(event) {
       event.preventDefault()
       if (!validTiming) { setError(t.invalid); return }
       const patch = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== settings.value[key]))
-      setBusy(true); setError(''); setMessage('')
-      try {
-        const next = await request('save-settings', { revision: settings.revision, patch })
-        if (!alive.current) return
-        setSettings({ value: next.settings, revision: next.settingsRevision }); setDraft(next.settings); setStatus(next.status)
-        applyRetention(next.settings.retainProse); setMessage(t.saved)
-      } catch (problem) { if (alive.current) reportError(problem) }
-      finally { if (alive.current) setBusy(false) }
+      save('save-settings', { revision: settings.revision, patch })
     }
-    async function saveGuidance() {
-      setBusy(true); setError(''); setMessage('')
-      try {
-        const next = await request('save-guidance', { revision: guidance.revision, text: guidanceDraft })
-        if (!alive.current) return
-        setGuidance({ text: next.guidance, revision: next.guidanceRevision }); setGuidanceDraft(next.guidance); setMessage(t.guidanceSaved)
-      } catch (problem) { if (alive.current) reportError(problem) }
-      finally { if (alive.current) setBusy(false) }
+    function saveGuidance() {
+      save('save-guidance', { revision: guidance.revision, text: guidanceDraft })
     }
     function toggle(key) {
       return h('label', { className: 'dsh-sp-row', key },
@@ -201,17 +402,18 @@ window.__ModuleLoader__.load({
             h('small', { 'aria-live': 'polite' }, validTiming ? t.preview(draft.everySteps, draft.fallbackSeconds, draft.cooldownSeconds) : t.invalid),
             h('button', { type: 'button', onClick: resetTiming }, t.reset)),
           h('h3', null, t.display),
-          toggle('retainProse'), toggle('coordinateTimeline'),
-          h('details', null, h('summary', null, t.advanced), prompt('tailReminder'), prompt('reminderZh'), prompt('reminderEn'), toggle('debugLog'),
+          toggle('retainProse'), toggle('compactAcp'), toggle('coordinateTimeline'),
+          h('details', { open: advanced, onToggle: event => setAdvanced(event.currentTarget.open) },
+            h('summary', null, t.advanced), prompt('tailReminder'), prompt('reminderZh'), prompt('reminderEn'), toggle('debugLog'),
             h('label', { className: 'dsh-sp-prompt' }, h('span', { className: 'dsh-sp-label' }, t.guidance),
               h('textarea', { rows: 8, value: guidanceDraft, 'aria-label': t.guidance, onChange: event => { setGuidanceDraft(event.target.value); setMessage('') } }), h('small', null, t.guidanceHint)),
             h('button', { type: 'button', disabled: !guidanceDirty, onClick: saveGuidance }, t.saveGuidance)),
           h('div', { className: 'dsh-sp-actions' }, h('button', { type: 'submit', className: 'dsh-sp-primary', disabled: !settingsDirty || !validTiming }, t.save))))
     )
   }
-  function Page({ view }) {
+  function Page({ view, place }) {
     const locale = useSyncExternalStore(subscribeLocale, readLocale)
-    return view === 'summary' ? h('p', null, words[locale.active.startsWith('zh') ? 'zh' : 'en'].summary) : h(Editor)
+    return view === 'summary' ? h('p', null, words[locale.active.startsWith('zh') ? 'zh' : 'en'].summary) : h(Editor, { place })
   }
   ctx.effect(() => {
     const style = document.createElement('style')
@@ -224,9 +426,10 @@ window.__ModuleLoader__.load({
     label: () => readLocale().active.startsWith('zh') ? '阶段输出' : 'Stage Prose',
   }, Editor)), 'stage-prose.settings-section')
   for (const [name, key] of [['plugins.bundle.config', 'dsh-stage-prose'], ['plugins.row.config', 'dsh-stage-prose#stage-prose']]) {
-    ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, key }, Page)), 'stage-prose.settings-page')
+    ctx.effect(() => ctx.slots.inject(name, () => ctx.slots.register({ name, key },
+      props => h(Page, { ...props, place: name }))), 'stage-prose.settings-page')
   }
-})(scope, require('react'), Switch, applyRetention, ".dsh-stage-prose-settings { max-width: 780px; color: var(--dsw-alias-label-primary, inherit); font: inherit; }\n.dsh-stage-prose-settings fieldset { border: 0; padding: 0; margin: 14px 0; min-width: 0; }\n.dsh-stage-prose-settings legend, .dsh-stage-prose-settings summary { font-weight: 600; }\n.dsh-stage-prose-settings summary { cursor: pointer; padding: 16px 0; }\n.dsh-sp-toolbar, .dsh-sp-row, .dsh-sp-actions { display: flex; align-items: center; justify-content: space-between; gap: 20px; }\n.dsh-sp-toolbar, .dsh-stage-prose-settings small { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 13px; }\n.dsh-sp-row { padding: 12px 0; border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e7eb); }\n.dsh-stage-prose-settings small, .dsh-sp-label { display: block; }\n.dsh-stage-prose-settings small { line-height: 1.5; margin-top: 5px; }\n\n.dsh-sp-row input[type=checkbox] { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--dsw-alias-brand-primary, #365eda); }\n.dsh-sp-prompt { display: block; margin: 14px 0; }\n.dsh-stage-prose-settings textarea, .dsh-stage-prose-settings input[type=number] { font: inherit; color: inherit; background: var(--dsw-alias-bg-base, #fff); border: 1px solid var(--dsw-alias-border-l1, #d1d5db); border-radius: 8px; padding: 9px 12px; }\n.dsh-stage-prose-settings textarea { display: block; width: 100%; resize: vertical; line-height: 1.6; margin-top: 8px; }\n.dsh-stage-prose-settings button:not([role=switch]) { font: inherit; cursor: pointer; border-radius: 8px; padding: 8px 14px; color: inherit; background: var(--dsw-alias-bg-layer-2, #f3f4f6); border: 1px solid var(--dsw-alias-border-l1, #d1d5db); }\n.dsh-stage-prose-settings button:not([role=switch]):disabled { cursor: default; opacity: .5; }\n.dsh-stage-prose-settings button.dsh-sp-primary:not([role=switch]) { background: var(--dsw-alias-label-primary, #16181e); color: var(--dsw-alias-bg-base, #fff); border-color: transparent; }\n.dsh-sp-actions { justify-content: flex-end; margin-top: 20px; }\n.dsh-stage-prose-settings [role=alert] { color: var(--dsw-alias-error-primary, #b42318); }\n.dsh-stage-prose-settings [role=status] { color: var(--dsw-alias-label-secondary, #6b7280); }\n\n.dsh-stage-prose-settings h3, .dsh-stage-prose-settings legend { font-size: 1em; font-weight: 600; margin: 0; padding: 0; }\n.dsh-sp-row [role=switch] { flex: none; }\n.dsh-sp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 16px; padding: 16px 0 10px; }\n.dsh-sp-number { display: grid; grid-template-columns: 1fr auto; gap: 7px 4px; align-items: baseline; font-size: .93em; }\n.dsh-sp-number small { margin: 0; font-size: 12px; }\n.dsh-sp-input { grid-column: 1/-1; grid-row: 2; display: flex; align-items: center; gap: 8px; }\n.dsh-sp-input input { width: 100%; min-width: 0; box-sizing: border-box; font-variant-numeric: tabular-nums; }\n.dsh-sp-input span { flex: none; color: var(--dsw-alias-label-secondary, inherit); }\n.dsh-sp-preview, .dsh-sp-toolbar { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }\n.dsh-sp-preview { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--dsw-alias-border-l1, #ddd); }\n.dsh-sp-preview small { flex: 1 1 220px; margin: 0; }\n.dsh-sp-preview button:not([role=switch]) { padding: 5px 8px; font-size: 13px; }\n.dsh-stage-prose-settings textarea { box-sizing: border-box; }\n")
+})(scope, require('react'), Switch, applyDisplay, ".dsh-stage-prose-settings { max-width: 780px; color: var(--dsw-alias-label-primary, inherit); font: inherit; }\n.dsh-stage-prose-settings fieldset { border: 0; padding: 0; margin: 14px 0; min-width: 0; }\n.dsh-stage-prose-settings legend, .dsh-stage-prose-settings summary { font-weight: 600; }\n.dsh-stage-prose-settings summary { cursor: pointer; padding: 16px 0; }\n.dsh-sp-toolbar, .dsh-sp-row, .dsh-sp-actions { display: flex; align-items: center; justify-content: space-between; gap: 20px; }\n.dsh-sp-toolbar, .dsh-stage-prose-settings small { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 13px; }\n.dsh-sp-row { padding: 12px 0; border-bottom: 1px solid var(--dsw-alias-border-l1, #e5e7eb); }\n.dsh-stage-prose-settings small, .dsh-sp-label { display: block; }\n.dsh-stage-prose-settings small { line-height: 1.5; margin-top: 5px; }\n\n.dsh-sp-row input[type=checkbox] { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--dsw-alias-brand-primary, #365eda); }\n.dsh-sp-prompt { display: block; margin: 14px 0; }\n.dsh-stage-prose-settings textarea, .dsh-stage-prose-settings input[type=number] { font: inherit; color: inherit; background: var(--dsw-alias-bg-base, #fff); border: 1px solid var(--dsw-alias-border-l1, #d1d5db); border-radius: 8px; padding: 9px 12px; }\n.dsh-stage-prose-settings textarea { display: block; width: 100%; resize: vertical; line-height: 1.6; margin-top: 8px; }\n.dsh-stage-prose-settings button:not([role=switch]) { font: inherit; cursor: pointer; border-radius: 8px; padding: 8px 14px; color: inherit; background: var(--dsw-alias-bg-layer-2, #f3f4f6); border: 1px solid var(--dsw-alias-border-l1, #d1d5db); }\n.dsh-stage-prose-settings button:not([role=switch]):disabled { cursor: default; opacity: .5; }\n.dsh-stage-prose-settings button.dsh-sp-primary:not([role=switch]) { background: var(--dsw-alias-label-primary, #16181e); color: var(--dsw-alias-bg-base, #fff); border-color: transparent; }\n.dsh-sp-actions { justify-content: flex-end; margin-top: 20px; }\n.dsh-stage-prose-settings [role=alert] { color: var(--dsw-alias-error-primary, #b42318); }\n.dsh-stage-prose-settings [role=status] { color: var(--dsw-alias-label-secondary, #6b7280); }\n\n.dsh-stage-prose-settings h3, .dsh-stage-prose-settings legend { font-size: 1em; font-weight: 600; margin: 0; padding: 0; }\n.dsh-sp-row [role=switch] { flex: none; }\n.dsh-sp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 16px; padding: 16px 0 10px; }\n.dsh-sp-number { display: grid; grid-template-columns: 1fr auto; gap: 7px 4px; align-items: baseline; font-size: .93em; }\n.dsh-sp-number small { margin: 0; font-size: 12px; }\n.dsh-sp-input { grid-column: 1/-1; grid-row: 2; display: flex; align-items: center; gap: 8px; }\n.dsh-sp-input input { width: 100%; min-width: 0; box-sizing: border-box; font-variant-numeric: tabular-nums; }\n.dsh-sp-input span { flex: none; color: var(--dsw-alias-label-secondary, inherit); }\n.dsh-sp-preview, .dsh-sp-toolbar { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }\n.dsh-sp-preview { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--dsw-alias-border-l1, #ddd); }\n.dsh-sp-preview small { flex: 1 1 220px; margin: 0; }\n.dsh-sp-preview button:not([role=switch]) { padding: 5px 8px; font-size: 13px; }\n.dsh-stage-prose-settings textarea { box-sizing: border-box; }\n")
         })
       },
     }

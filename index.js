@@ -42,9 +42,8 @@ function timelineAvailable(ctx, agent) {
 }
 
 /** Append one diagnostic line, rotating the file when it outgrows its bound. */
-function createLogger(dir, readSettings) {
+function createLogger(dir) {
   return (line) => {
-    if (!readSettings().debugLog) return
     try {
       const path = join(dir, 'diagnostics.log')
       const stamp = new Date().toISOString()
@@ -79,11 +78,12 @@ export function apply(ctx) {
   const config = openConfig()
   const { dir, settingsPath, readSettings, readGuidance } = config
   const settings = readSettings()
-  const log = createLogger(dir, readSettings)
+  const log = createLogger(dir)
   installSettingsApi(ctx, config, () => ({ timelineLoaded: timelineLoaded(ctx) }))
 
   ctx.effect(() => ctx.on('webserver/index-inject', (table) => {
-    table.push({ kind: 'global', name: '__DSH_STAGE_PROSE__', value: { retainProse: readSettings().retainProse } })
+    const { retainProse, compactAcp } = readSettings()
+    table.push({ kind: 'global', name: '__DSH_STAGE_PROSE__', value: { retainProse, compactAcp } })
   }), 'stage-prose.client-settings')
 
   ctx.effect(() => ctx.systemPrompt.section({
@@ -101,15 +101,28 @@ export function apply(ctx) {
     },
   }), 'stage-prose.tail()')
 
-  const progress = createProgressMiddleware({}, { tiered: true })
+  const stock = config.defaultGuidance.trim().replaceAll('\r\n', '\n')
+  const progress = createProgressMiddleware({}, {
+    tiered: true,
+    stockGuidance: () => readGuidance().trim().replaceAll('\r\n', '\n') === stock,
+  })
   const quietTurns = new Set()
 
   ctx.effect(() => ctx.on('session/event', (session, event) => {
     const id = sessionKey(session)
     if (event?.type === 'turn/start') {
       quietTurns.delete(id)
-      progress.startTurn(id)
-    } else if (event?.type === 'assistant/message') {
+      progress.startTurn(id, event.data?.turn)
+    } else if (event?.type === 'user/message' && event.data?.source?.kind === 'user') {
+      const text = userText(event.data)
+      if (messageRequestsSilence(event.data)) quietTurns.add(id)
+      progress.userMessage(id, text)
+    }
+    // A real report may start cooldown while normal slots are empty.
+    // Keep observing commits so a later checkpoint can retire old reminders.
+    if (!event || quietTurns.has(id)) return
+    progress.observeBudget(id, event, session)
+    if (event.type === 'assistant/message') {
       const message = event.data?.message
       const tools = Array.isArray(message?.content)
         ? message.content.filter(block => block?.type === 'tool-call').map(block => block.name)
@@ -117,19 +130,15 @@ export function apply(ctx) {
       const hasVisibleText = hasReportedText(message)
       const visibleAt = hasVisibleText && tools.length ? firstVisibleAt(event.data.stream) : undefined
       progress.endStep(id, { hasVisibleText, tools, visibleAt })
-    } else if (event?.type === 'tool/call') {
+    } else if (event.type === 'tool/call') {
       progress.toolCall(id, event.data?.name)
-    } else if (event?.type === 'tool/ptc-dispatch' && event.data?.isError === false) {
+    } else if (event.type === 'tool/ptc-dispatch' && event.data?.isError === false) {
       const { name, arguments: args } = event.data
       // Only classify the latest batch. These hints never become prompt data.
       const path = args?.file_path ?? args?.path
       const discovery = name === 'glob' || name === 'ls' || name === 'list' ||
         (name === 'read' && typeof path === 'string' && /\.(?:mdx?|txt|rst|json|ya?ml)$/iu.test(path))
       progress.ptcResult(id, { name, discovery })
-    } else if (event?.type === 'user/message' && event.data?.source?.kind === 'user') {
-      const text = userText(event.data)
-      if (messageRequestsSilence(event.data)) quietTurns.add(id)
-      progress.userMessage(id, text)
     }
   }), 'stage-prose.session-events')
 
@@ -141,22 +150,22 @@ export function apply(ctx) {
   ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     if (decision?.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
-    const current = readSettings()
-    if (!current.enabled) return decision
     const agent = payload?.agent
-    if (current.coordinateTimeline && timelineAvailable(ctx, agent)) return decision
     const session = agent?.session
-    if (isSubagent(session)) return decision
+    const id = sessionKey(session)
+    // Skip disk and registry lookups while waiting for time or a checkpoint.
+    if (quietTurns.has(id) || progress.skipStep(id) || isSubagent(session)) return decision
     // Leave new human instructions last, including steering during a burst.
     // The host commits them after this hook and records any turn-wide opt-out.
-    const id = sessionKey(session)
-    if (quietTurns.has(id) || decision.messages.some(message => message?.source?.kind === 'user')) return decision
-    const reminder = progress.beforeStep(id, current)
+    if (decision.messages.some(message => message?.source?.kind === 'user')) return decision
+    const current = readSettings()
+    const reminder = progress.beforeStep(id, current, () => !current.coordinateTimeline || !timelineAvailable(ctx, agent))
     if (!reminder) return decision
     const message = reminderMessage(reminder.instruction)
-    log(`nudge session=${id.replace(/^session-/, '').slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${reminder.language} level=${reminder.level} trigger=${reminder.trigger} silent=${reminder.silent}`)
+    progress.bindReminder(id, message.id)
+    if (current.debugLog) log(`nudge session=${id.replace(/^session-/, '').slice(0, 8)} turn=${payload.turn} step=${payload.step} everySteps=${current.everySteps} lang=${reminder.language} level=${reminder.level} trigger=${reminder.trigger} silent=${reminder.silent} ${progress.budgetDiagnostics(id)}`)
     return { ...decision, messages: [...decision.messages, message] }
   }, { prepend: true }), 'stage-prose.nudge')
 
-  log(`mount main=${MAIN_SECTION_ORDER} tail=${tailOrder(ctx.systemPrompt)} everySteps=${settings.everySteps} guidanceChars=${readGuidance().length} settings=${settingsPath}`)
+  if (settings.debugLog) log(`mount main=${MAIN_SECTION_ORDER} tail=${tailOrder(ctx.systemPrompt)} everySteps=${settings.everySteps} guidanceChars=${readGuidance().length} settings=${settingsPath}`)
 }

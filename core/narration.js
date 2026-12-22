@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 
+import { foldReceipt } from './receipts.js'
 import { DSH_DEFAULT_STEPS, PROGRESS_DEFAULTS } from './progress.js'
 
 export const DEFAULTS = {
   enabled: true,
   retainProse: false,
+  compactAcp: true,
   coordinateTimeline: true,
   ...PROGRESS_DEFAULTS,
   everySteps: DSH_DEFAULT_STEPS,
@@ -26,10 +28,6 @@ export function sessionKey(session) {
   try { return String(session?.id ?? '') } catch { return '' }
 }
 
-// billion-context can emit a successful fold receipt as ordinary assistant
-// text. Limit this exception to the full 0.1.216 and 0.1.219 line formats.
-const foldReceipt = /^📦 \[ACP\] Compressed m\d{5,}–m\d{5,}(?:, m\d{5,}–m\d{5,})* → \d+ block\(s\), ~\d+ tokens saved\.(?:\] folded at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d)?$/u
-
 // A receipt can span text deltas. Remember the first delta of a possible
 // receipt until the line ends. Ordinary prose needs no lookahead.
 function firstProse(parts) {
@@ -45,7 +43,7 @@ function firstProse(parts) {
     }
     for (const [i, fragment] of part.text.split('\n').entries()) {
       if (i) {
-        if (start && !foldReceipt.test(line.trim())) return start
+        if (start && !foldReceipt(line.trim())) return start
         start = undefined
         line = ''
       }
@@ -54,7 +52,7 @@ function firstProse(parts) {
       line += fragment
     }
   }
-  if (start && !foldReceipt.test(line.trim())) return start
+  if (start && !foldReceipt(line.trim())) return start
 }
 
 /** Only assistant prose can reset the silent interval or arm the quiet hint. */

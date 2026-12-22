@@ -1,9 +1,10 @@
+import {success,overlap} from './fixtures/fold-receipts.mjs';
 import {sendMessagesFixture} from './fixtures/messages-stream.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {spawn,spawnSync} from 'node:child_process';
-import {mkdir,mkdtemp,readFile,readdir,writeFile} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
+import {mkdir,mkdtemp,readFile,readdir,realpath,rename,writeFile} from 'node:fs/promises';
+import {join,resolve,sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium} from 'playwright';
 // This opt-in test always allocates its own home and never uses an existing profile.
@@ -30,10 +31,11 @@ const slow=process.env.STAGE_TEST_SLOW==='1';
 const stock=process.env.STAGE_STOCK==='1';
 const nativeBatch=process.env.STAGE_NATIVE_BATCH==='1';
 const foldNotices=process.env.STAGE_FOLD_RECEIPTS==='1';
+const renewal=process.env.STAGE_TEST_RENEWAL;
+if(renewal)assert(['flat','drop','next'].includes(renewal)&&stock&&!slow&&!nativeBatch&&!quietTest&&!timelineTest&&!foldNotices);
 assert(!foldNotices||(stock&&!slow&&!nativeBatch&&!quietTest&&!timelineTest),'Use stock reminders for the compression fixture');
 // Synthetic text only. No third-party compression plugin is loaded.
-const receipts=['📦 [ACP] Compressed m00001–m00026 → 1 block(s), ~870 tokens saved.',
- '📦 [ACP] Compressed m00027–m00061 → 1 block(s), ~924 tokens saved.] folded at 2026-12-17 09:17:00'];
+const receipts=[success,overlap];
 assert(!nativeBatch||(stock&&!messagesApi&&!slow&&!timelineTest&&!quietTest),'Use the stock completions fixture for native batches');
 const batchSizes=[0,1,2,3,3,1];
 assert(!(messagesApi&&slow),'The slow reasoning fixture requires the completions stream');
@@ -61,15 +63,34 @@ const server=createServer(async(req,res)=>{
  const last=input.messages.at(-1);
  const containsTool=messagesApi&&Array.isArray(last.content)&&last.content.some(b=>b.type==='tool_result');
  const hasReminder=JSON.stringify(last.content).includes(marker);
+ const lastText=typeof last.content==='string'?last.content:last.content?.find?.(b=>b.type==='text')?.text;
  requests.push({
    evidenceGate:/有新(?:事实|发现)/.test(JSON.stringify(last.content)),
    lastRole:last.role,containsTool,hasReminder,hasPause:JSON.stringify(last.content).includes('本次提醒已结束'),
+   ...(renewal&&hasReminder?{bytes:Buffer.byteLength(lastText)}:{}),
    guidance:context.includes(stock?'只说一件从原任务看不出来的新事实':'UI_GUIDANCE_20261127'),
    tail:context.includes(stock?'汇报提醒：':'UI_TAIL_20261127'),
    n,stage:context.includes(marker),
    timeline:context.includes('Task progress checkpoint:'),toolResults,
  });
  console.log(JSON.stringify(requests.at(-1)));
+ if(renewal){
+  // Same scripted turns, varying only when billed input shrinks. Step 17
+  // comes after eight regular nudges. No upstream compression service.
+  assert(n<=22);
+  const inputTokens=renewal==='flat'||n<(renewal==='drop'?17:18)?16000:14000;
+  const text=n===22?final:n===17?success:n%2===0?'已核对第'+n+'项。':'';
+  if(messagesApi)return sendMessagesFixture(res,{model,n,call:n<22,text,inputTokens});
+  res.writeHead(200,{'Content-Type':'text/event-stream'});
+  const chunk=(delta,finish_reason=null,usage)=>res.write('data: '+JSON.stringify({
+    id:'step-'+n,object:'chat.completion.chunk',created:1,model,choices:[{index:0,delta,finish_reason}],usage,
+  })+'\n\n');
+  chunk({role:'assistant'});
+  if(text)chunk({content:text});
+  if(n<22)chunk({tool_calls:[{index:0,id:'read-'+n,type:'function',function:{name:'read',arguments:JSON.stringify({file_path:'fixture.txt'})}}]});
+  chunk({},n<22?'tool_calls':'stop',{prompt_tokens:inputTokens,completion_tokens:10,total_tokens:inputTokens+10});
+  res.end('data: [DONE]\n\n');return;
+ }
  assert(n<=6);
  if(n===6)await finalGate;
  const notice=foldNotices&&(n===2||n===3)?'\n'+receipts[n-2]+'\n':'';
@@ -97,7 +118,13 @@ const server=createServer(async(req,res)=>{
     send({reasoning_content:'.'});
    }
   }
-  if(notice){send({content:notice.slice(0,12)});send({content:notice.slice(12)});}
+  if(notice){
+   send({content:notice.slice(0,12)});send({content:notice.slice(12)});
+   // Hold the tool call until the streaming preview has been processed.
+   const preview=page.locator('[data-streaming] p[data-dsh-stage-acp]').filter({hasText:receipts[n-2]});
+   await preview.waitFor({state:'attached',timeout:8000});
+   assert.equal(await preview.isVisible(),false);
+  }
   if(n===5&&!quietTest&&!timelineTest)send({content:progress});
   const calls=Array.from({length:nativeBatch?batchSizes[n]:1},(_,index)=>({
     index,id:'read-'+n+'-'+index,type:'function',function:{name:'read',arguments:JSON.stringify({file_path:'fixture.txt'})},
@@ -178,6 +205,11 @@ try{
  assert.equal(backups.length,1);
  assert.equal(await readFile(join(data,backups[0]),'utf8'),JSON.stringify({schemaVersion:1,everySteps:7,custom:'preserve-me'}));
  assert.equal((await disk()).schemaVersion,2);
+ const compact=form.getByRole('switch',{name:'精简 ACP 压缩通知',exact:true});
+ const compactStyle=page.locator('style#dsh-stage-prose-acp');
+ assert.equal(await compact.isChecked(),true);
+ assert.equal(await compactStyle.count(),1);
+ await compact.uncheck();
  await form.getByRole('switch',{name:'静默提醒',exact:true}).uncheck();
  await steps.fill('2');
  await form.getByRole('switch',{name:'完成后保留阶段正文'}).check();
@@ -185,11 +217,16 @@ try{
  assert.equal((await disk()).fallbackSeconds,75);assert.equal((await disk()).cooldownSeconds,35);
  assert.equal((await disk()).custom,'preserve-me');assert.equal((await disk()).enabled,false);
  assert.equal(await page.locator('style#dsh-stage-prose').count(),1);
+ assert.equal((await disk()).compactAcp,false);
+ assert.equal(await compactStyle.count(),0);
+ await compact.check();
  const retentionCss=await page.locator('style#dsh-stage-prose').textContent();
  await form.getByRole('switch',{name:'静默提醒',exact:true}).check();
  await form.getByRole('switch',{name:'完成后保留阶段正文'}).uncheck();
  await form.getByRole('switch',{name:'与 Timeline 协同'}).check();await save();
  assert.equal(await page.locator('style#dsh-stage-prose').count(),0);
+ assert.equal((await disk()).compactAcp,true);
+ assert.equal(await compactStyle.count(),1);
  await form.getByText('高级设置',{exact:true}).click();
  await form.getByRole('textbox',{name:'尾部进度指导',exact:true}).fill('UI_TAIL_20261127');
  await form.getByRole('textbox',{name:'英文静默提醒',exact:true}).fill(reminder);
@@ -207,6 +244,34 @@ try{
  await page.waitForFunction(()=>document.querySelector('input[type=number]')?.value==='4',null,{timeout:15000});
  assert.equal(await guidance.inputValue(),'UI_GUIDANCE_20261127 manual');
  await steps.fill('5');
+ if(process.env.STAGE_TEST_REMOUNT==='1'){
+  await guidance.fill('UNSAVED_LOCAL_GUIDANCE');
+  if(process.env.STAGE_TEST_HMR==='1'){
+   // Trigger DSH's actual module replacement in this disposable installation.
+   // Replace our plugin file with a byte-identical private copy. Writing to a
+   // pnpm hard link in place would change shared data.
+   const client=await realpath(join(profile,'node_modules','dsh-stage-prose','client.js'));
+   assert(client.startsWith(await realpath(profile)+sep));
+   const previous=await form.elementHandle();
+   const copy=client+'.private-copy';
+   await writeFile(copy,await readFile(client),{flag:'wx'});
+   await rename(copy,client);
+   await page.waitForFunction(old=>!old.isConnected,previous,{timeout:15000});
+   await previous.dispose();
+   await steps.waitFor();
+   assert.equal(await steps.inputValue(),'5');
+   assert.equal(await guidance.inputValue(),'UNSAVED_LOCAL_GUIDANCE');
+   assert(await form.locator('details').evaluate(node=>node.open));
+  }
+  await page.getByRole('button',{name:'返回插件',exact:true}).click();
+  await form.waitFor({state:'detached',timeout:10000});
+  await page.getByText(/^(Stage Prose|阶段输出)$/).last().click();
+  await steps.waitFor();
+  assert.equal(await steps.inputValue(),'5');
+  assert.equal(await guidance.inputValue(),'UNSAVED_LOCAL_GUIDANCE');
+  assert.equal((await disk()).everySteps,4);
+  assert.equal(await readFile(join(data,'guidance.md'),'utf8'),'UI_GUIDANCE_20261127 manual');
+ }
  await writeFile(join(data,'settings.json'),JSON.stringify({...await disk(),everySteps:6}));
  await form.getByRole('button',{name:'保存设置',exact:true}).click();
  await form.getByRole('alert').filter({hasText:'文件已有其他修改'}).waitFor();
@@ -214,6 +279,16 @@ try{
  page.once('dialog',dialog=>dialog.accept());await form.getByRole('button',{name:'重新读取'}).click();
  await page.waitForFunction(()=>document.querySelector('input[type=number]')?.value==='6');
  await steps.fill('2');await save();
+ if(process.env.STAGE_TEST_REMOUNT==='1'){
+  await steps.fill('9');
+  await page.getByRole('button',{name:'返回插件',exact:true}).click();
+  await form.waitFor({state:'detached'});
+  await page.waitForTimeout(3500);
+  await page.getByText(/^(Stage Prose|阶段输出)$/).last().click();
+  await steps.waitFor();
+  assert.equal(await steps.inputValue(),'2');
+  assert.equal(await form.locator('details').getAttribute('open'),null);
+ }
  await page.reload();await page.getByRole('button',{name:/^(Plugins|插件)$/}).click();await page.getByText(/^(Stage Prose|阶段输出)$/).last().click({timeout:120000});await page.getByRole('spinbutton',{name:'连续静默步数'}).waitFor();
  assert.equal(await steps.inputValue(),'2');assert.equal((await disk()).everySteps,2);
  assert.equal(await fallback.inputValue(),'75');assert.equal(await cooldown.inputValue(),'35');
@@ -228,6 +303,7 @@ try{
  if(stock){
   // Switch only the disposable profile back to the package's own wording.
   const overrides=await disk();
+  if(renewal)Object.assign(overrides,{everySteps:1,cooldownSeconds:0,fallbackSeconds:90});
   if(nativeBatch)Object.assign(overrides,{everySteps:6,cooldownSeconds:60,fallbackSeconds:90});
   for(const key of ['tailReminder','reminderZh','reminderEn'])delete overrides[key];
   await writeFile(join(data,'settings.json'),JSON.stringify(overrides));
@@ -236,7 +312,26 @@ try{
  await page.getByRole('button',{name:/^(New session|New chat|新对话|新会话|新建会话|新建对话)$/}).first().click();
  await page.locator('[contenteditable=true]').last().fill(quietTest?'Final answer only. Please read fixture.txt.':stock?'检查 fixture.txt 中的配置冲突。':'Please read fixture.txt, report progress, then finish.');
  await page.getByRole('button',{name:/^(Send message|发送消息)$/}).click();
- if(timelineTest||quietTest){
+ if(renewal){
+  await page.getByText(final,{exact:true}).waitFor({timeout:60000});
+  const sent=requests.filter(r=>r.hasReminder);
+  const expected=[2,4,6,8,10,12,14,16];
+  if(renewal==='drop')expected.push(18);
+  if(renewal!=='flat')expected.push(20,22);
+  assert.equal(requests.length,22);
+  assert.deepEqual(requests.map(r=>r.toolResults),Array.from({length:22},(_,i)=>i));
+  assert.deepEqual(sent.map(r=>r.n),expected);
+  assert(sent.every(r=>r.lastRole==='user'&&!r.containsTool&&r.guidance&&r.tail));
+  assert(sent.slice(4).every(r=>r.bytes<=34));
+  const bytes=sent.reduce((sum,r)=>sum+r.bytes,0);
+  assert(bytes<=2048);
+  const diag=await readFile(join(data,'diagnostics.log'),'utf8');
+  assert.equal(diag.match(/nudge session=/g)?.length,expected.length);
+  assert.match(diag,/step=16 .*budget=time-only live=8 bytes=1056 retired=0 acp=0/);
+  if(renewal!=='flat')assert.match(diag,/step=22 .*budget=regular .* retired=0 acp=1/);
+  assert.deepEqual(errors,[]);
+  result={renewal,messagesApi,steps:expected,bytes,errors};console.log('RESULT '+JSON.stringify(result));
+ }else if(timelineTest||quietTest){
   for(let i=0;i<160&&requests.length<6;i++)await page.waitForTimeout(200);
   assert.equal(requests.length,6);
   releaseFinal();
@@ -253,11 +348,24 @@ try{
  const row=page.locator('[data-chat-flow-kind="assistant-step"]').filter({hasText:progress}).last();
  assert.equal(await row.evaluate(el=>getComputedStyle(el).contentVisibility),'visible');
  if(foldNotices){
-  for(const receipt of receipts){
-   const notice=page.locator('[data-chat-flow-kind="assistant-step"]').filter({hasText:receipt});
-   assert.equal(await notice.count(),1);
-   assert.equal(await notice.evaluate(el=>getComputedStyle(el).contentVisibility),'visible');
-  }
+  const successText=page.locator('[data-chat-flow-kind="assistant-step"] p').filter({hasText:success});
+  const overlapText=page.locator('[data-chat-flow-kind="assistant-step"] p').filter({hasText:overlap});
+  const expand=page.getByRole('button',{name:'上下文已压缩，跳过 1 个重叠区间',exact:true});
+  await expand.waitFor({timeout:8000});
+  assert.equal(await successText.count(),1);
+  assert.equal(await overlapText.count(),1);
+  assert.equal(await successText.isVisible(),false);
+  assert.equal(await overlapText.isVisible(),false);
+  assert.equal(await row.isVisible(),true);
+  await page.screenshot({path:join(root,'notices.png')});
+  await expand.click();
+  assert.equal(await expand.getAttribute('aria-expanded'),'true');
+  assert.equal(await overlapText.isVisible(),true);
+  assert.equal(await overlapText.textContent(),overlap);
+  await page.screenshot({path:join(root,'expanded.png')});
+  await expand.click();
+  assert.equal(await overlapText.isVisible(),false);
+  assert.equal(await expand.evaluate(el=>el===document.activeElement),false);
  }
  releaseFinal();
  await page.getByText(final,{exact:true}).waitFor({timeout:45000});
@@ -277,6 +385,10 @@ try{
  const foldMs=Date.now()-answered;
  const visibility=state.visibility;
  assert.equal(visibility,'hidden','Fold state '+JSON.stringify({...state,foldMs}));
+ if(foldNotices) {
+  const warning=page.locator('button[data-dsh-stage-acp-toggle]');
+  assert.equal(await warning.evaluate(el=>getComputedStyle(el.closest('[data-chat-flow-kind]')).contentVisibility),'hidden');
+ }
  const foldedVisibility=()=>page.locator('[data-chat-flow-kind="tool-call"],[data-chat-flow-kind="assistant-step"][data-chat-group-part="reasoning"]').evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).contentVisibility));
  const foldedRows=await foldedVisibility();
  assert.equal(foldedRows.length,nativeBatch?15:messagesApi?5:10);

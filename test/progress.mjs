@@ -1,3 +1,5 @@
+import { overlap } from './fixtures/fold-receipts.mjs'
+import { foldReceipt } from '../core/receipts.js'
 import { firstVisibleAt, hasReportedText, requestsSilence } from '../core/narration.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -397,7 +399,8 @@ test('DSH limits cumulative reminder text without resetting the budget after pro
     const r = p.beforeStep('long')
     if (r) sent.push(r.instruction)
   }
-  assert.equal(sent.length, 8)
+  assert.equal(sent.length, 64)
+  assert(sent.slice(4).every(text => text.startsWith('（过程提醒）') && Buffer.byteLength(text) <= 34))
   assert(Buffer.byteLength(sent.join('')) <= 2048)
   assert.equal(sent.filter(x => x.includes(PROGRESS_BOUNDARIES.zh)).length, 0)
   p.startTurn('long')
@@ -409,6 +412,28 @@ test('DSH limits cumulative reminder text without resetting the budget after pro
   assert.equal(p.beforeStep('long', { reminderZh: custom }).instruction, custom + '\n\n' + PROGRESS_BOUNDARIES.zh)
   p.endStep('long', silent)
   assert.equal(p.beforeStep('long', { reminderZh: custom }), null)
+})
+
+test('a full byte budget closes the fast path and resets for the next user task', () => {
+  const p = createProgressMiddleware({ everySteps: 1 }, { tiered: true, now: () => 0 })
+  p.startTurn('cap')
+  p.endStep('cap', silent)
+  const fits = 'x'.repeat(2048 - Buffer.byteLength('\n\n' + PROGRESS_BOUNDARIES.zh))
+  assert.equal(p.beforeStep('cap', { reminderZh: fits + 'z' }), null)
+  assert.equal(p.budgetExhausted('cap'), false)
+  assert.equal(Buffer.byteLength(p.beforeStep('cap', { reminderZh: fits }).instruction), 2048)
+  assert.equal(p.budgetExhausted('cap'), true)
+  p.endStep('cap', { hasVisibleText: true })
+  p.endStep('cap', silent)
+  assert.equal(p.beforeStep('cap', { cooldownSeconds: 0 }), null)
+  assert.equal(p.budgetExhausted('cap'), true)
+  assert.equal(p.budgetExhausted('other'), false)
+  p.startTurn('cap')
+  assert.equal(p.budgetExhausted('cap'), false)
+  p.endStep('cap', silent)
+  assert.equal(p.beforeStep('cap').level, 1)
+  p.dispose('cap')
+  assert.equal(p.budgetExhausted('cap'), false)
 })
 
 test('all stock DSH tiers allow silent continuation when there is no new evidence', () => {
@@ -497,7 +522,8 @@ test('500 silent responses keep the same tier and time schedule in both language
       ms += 5000
       p.endStep('long', silent)
     }
-    assert.deepEqual(steps, [4, 7, 10, 13, 31, 49, 67, 85])
+    // Four full hints, four one-minute opportunities, then 90 s between hints.
+    assert.deepEqual(steps, [4, 7, 10, 13, 25, 37, 49, 61, ...Array.from({ length: 24 }, (_, i) => 79 + 18 * i)])
     assert(bytes <= 2048)
   }
 })
@@ -634,13 +660,14 @@ test('the quiet continuation shares both turn caps with progress reminders', () 
     } else {
       assert.equal(hint.trigger, 'pause')
       sent.push(hint)
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 100; i++) {
         ms += 100000
         p.endStep(id, silent)
         const nudge = p.beforeStep(id)
         if (nudge) sent.push(nudge)
       }
-      assert.equal(sent.length, 8)
+      assert.equal(sent.length, 64)
+      assert.equal(sent.filter(cue => cue.trigger === 'pause').length, 1)
       assert(Buffer.byteLength(sent.map(r => r.instruction).join('')) <= 2048)
     }
   }
@@ -707,6 +734,30 @@ test('only complete standalone fold receipts are excluded from assistant prose',
   const message = Object.freeze({ content: Object.freeze([text(receipt), text('已定位空值。'), ...hidden]) })
   assert.equal(hasReportedText(message), true)
   assert.equal(message.content[0].text, receipt)
+})
+
+test('known overlap warnings do not reset progress, even when streamed one character at a time', () => {
+  const text = text => ({ type: 'text', text })
+  const old = overlap.split('] folded at')[0]
+  const repeated = old + '; ' + old.slice(old.indexOf('Skipped range')).replace('m00038', 'm00039')
+  assert.deepEqual(foldReceipt(repeated), { skipped: 2 })
+  for (const marker of [overlap, old, repeated, receipt + '\r\n' + overlap]) {
+    const body = Object.freeze({ content: [text('\n' + marker + '\n')] })
+    assert.equal(hasReportedText(body), false)
+    assert.equal(hasReportedText({ content: [...body.content, text('已查到冲突。')] }), true)
+    const chunks = marker.split('').map((text, time) => ({ type: 'text-chunks', time0: time, texts: [text] }))
+    assert.equal(firstVisibleAt(chunks), undefined)
+    assert.equal(firstVisibleAt([...chunks, { type: 'text-chunks', time0: 900, texts: ['\n实际进展。'] }]), 900)
+  }
+  for (const report of [
+    '> ' + overlap, '示例：' + overlap, overlap + '。', overlap + '\n有一项失败。',
+    overlap.replace('disjoint.', 'disjoint. Apply failed.'), old + '; unknown',
+    overlap.replace('..', '-'), overlap.replace('disjoint.', 'disjoint'),
+    overlap.replace('2 block', '0 block'), old + '] folded at 09:17:00',
+  ]) {
+    assert.equal(hasReportedText({ content: [text(report)] }), true, report)
+    assert.equal(firstVisibleAt([{ type: 'text-chunks', time0: 12, texts: [report] }]), 12)
+  }
 })
 
 test('a split fold receipt never supplies the start time of real progress', () => {
@@ -1096,7 +1147,7 @@ test('DSH includes an English boundary once and preserves the cue across tiers',
   }
 })
 
-test('one post-report retry changes the built-in Chinese wording without spending an extra byte or step', () => {
+test('one spaced post-report retry changes the built-in Chinese wording without spending an extra byte', () => {
   for (const [request, custom] of [['检查归档', ''], ['Review the archive', ''], ['检查归档', '自定义进展']]) {
     let ms = 0
     const p = createProgressMiddleware({ everySteps: 3, ...(custom ? { reminderZh: custom } : {}) },
@@ -1105,7 +1156,7 @@ test('one post-report retry changes the built-in Chinese wording without spendin
     p.startTurn(id)
     p.userMessage(id, request)
     const sent = []
-    for (let step = 1; step <= 48; step++) {
+    for (let step = 1; step <= 57; step++) {
       ms = step < 5 ? step * 1000 : step < 44 ? 5000 + (step - 5) * 1400 : 65000 + (step - 44) * 1300
       const cue = p.beforeStep(id)
       if (cue) sent.push([step, cue])
@@ -1114,7 +1165,7 @@ test('one post-report retry changes the built-in Chinese wording without spendin
       p.ptcResult(id, { name: step === 34 ? 'compress' : 'read' })
     }
     assert.deepEqual(sent.filter(([, r]) => r.level).map(([n, r]) => [n, r.level, r.silent]),
-      [[4, 1, 3], [44, 3, 39], [47, 3, 42]])
+      [[4, 1, 3], [44, 3, 39], custom ? [47, 3, 42] : [56, 3, 51]])
     const first = sent.at(-2)[1].instruction
     const retry = sent.at(-1)[1].instruction
     if (!custom && request.startsWith('检查')) {
@@ -1122,16 +1173,17 @@ test('one post-report retry changes the built-in Chinese wording without spendin
       assert.match(retry, /有新证据.*一句正文.*一个新细节.*没有就继续.*正常答复/)
       assert.equal(Buffer.byteLength(retry), Buffer.byteLength(first))
     } else assert.equal(retry, first)
-    ms = 158899
+    ms = custom ? 158899 : 170599
     assert.equal(p.beforeStep(id), null)
     ms++
     const later = p.beforeStep(id)
     assert.equal(later.trigger, 'time')
-    assert.equal(later.instruction, first)
+    if (custom) assert.equal(later.instruction, first)
+    else assert.ok(Buffer.byteLength(later.instruction) <= 34)
     p.endStep(id, { hasVisibleText: true, tools: ['read'] })
     for (let step = 1; step <= 10; step++) p.endStep(id, silent)
     ms += 60000
-    assert.equal(p.beforeStep(id).instruction, first)
+    assert.equal(p.beforeStep(id).instruction, later.instruction)
   }
 })
 
@@ -1181,8 +1233,49 @@ test('Desktop schedules survive both tool-only compression and visible receipt l
         const name = compressed ? 'compress' : searches ? 'search_context' : 'read'
         for (let n = 0; n < (searches || 1); n++) p.ptcResult(task, { name, discovery: name === 'read' })
       }
-      assert.deepEqual(sent, run.expectedReminders, task)
+      // The warehouse retry moves, then the short reminder becomes due
+      // a minute later. These are scheduling opportunities, not new prose.
+      const expected = run.expectedReminders.map(cue =>
+        task === 'stock' && cue[0] === 38 ? [43, 3, 'steps', 38] : cue)
+      if (task === 'stock') expected.push([73, 3, 'steps', 68])
+      assert.deepEqual(sent, expected, task)
+      assert.equal(bytes, 675)
       assert.ok(sent.length <= 8 && bytes <= 2048)
     }
+  }
+})
+
+test('spacing after a report defers a fast strong retry but never delays a time deadline', () => {
+  for (const n of [3, 4, 5, 6]) {
+    let ms = 0
+    const p = createProgressMiddleware({ everySteps: n }, { tiered: true, now: () => ms })
+    for (const id of ['stock', 'short', 'off', 'changed', 'prose']) {
+      p.startTurn(id)
+      p.endStep(id, { hasVisibleText: true, tools: ['read'] })
+      for (let i = 0; i < n * 3; i++) p.endStep(id, silent)
+    }
+    ms = 60_000
+    for (const id of ['stock', 'short', 'off', 'changed', 'prose']) {
+      assert.equal(p.beforeStep(id).level, 3)
+      for (let i = 0; i < n; i++) p.endStep(id, silent)
+    }
+    ms += 10_000
+    assert.equal(p.beforeStep('short', { fallbackSeconds: 10 }).trigger, 'time')
+    assert.equal(p.beforeStep('off', { cooldownSeconds: 0 }).trigger, 'steps')
+    assert.match(p.beforeStep('changed', { reminderZh: '自定义' }).instruction, /^自定义/)
+    assert.equal(p.beforeStep('prose'), null)
+    p.endStep('prose', { hasVisibleText: true, tools: ['read'] })
+    assert.equal(p.beforeStep('prose').trigger, 'pause')
+    ms = 74_999
+    assert.equal(p.beforeStep('stock'), null)
+    ms++
+    assert.equal(p.beforeStep('stock').level, 3)
+    assert.equal(p.beforeStep('stock'), null)
+    assert.equal(p.beforeStep('prose'), null)
+    for (let i = 0; i < n; i++) p.endStep('stock', silent)
+    ms += 89_999
+    assert.equal(p.beforeStep('stock'), null)
+    ms++
+    assert.equal(p.beforeStep('stock').trigger, 'time')
   }
 })

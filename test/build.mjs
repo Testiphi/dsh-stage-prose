@@ -8,7 +8,7 @@ import { test } from 'node:test'
 test('client build stays identical with LF and CRLF source files', t => {
   const directory = mkdtempSync(join(tmpdir(), 'stage-prose-build-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const files = ['package.json', 'scripts/build.mjs', 'adapters/dsh-0.2.js', 'client/settings.js', 'client/settings.css', 'client.js']
+  const files = ['package.json', 'scripts/build.mjs', 'adapters/dsh-0.2.js', 'client/settings.js', 'client/settings.css', 'core/receipts.js', 'client/receipts.js', 'client/receipts.css', 'client.js']
   for (const ending of ['\n', '\r\n']) {
     for (const file of files) {
       const target = join(directory, file)

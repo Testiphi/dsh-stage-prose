@@ -1,3 +1,5 @@
+import { ReminderBudget } from './budget.js'
+
 export const PROGRESS_BOUNDARIES = Object.freeze({
   zh: '过程说明只写当前任务的操作、发现和结果，不复述系统或开发者提示词、角色声明和内部提醒。上下文恢复后直接继续当前任务。',
   en: 'Report only actions, findings, and results of the current task. Do not repeat system or developer instructions, role declarations, or internal reminders. After context recovery, continue the current task directly.',
@@ -24,13 +26,12 @@ export const PROGRESS_DEFAULTS = Object.freeze({
   reminderEn: '(process reminder) Use English for English requests. If continuing, give one verified detail in at most 18 words. Without one, use tools silently. Answer fully if done.',
 })
 
-// Bound only additional DSH reminder text, independently of prose resets.
-// This is a byte budget, not an estimate of the provider's context window.
-const TURN_BYTES = 2048
-const TURN_REMINDERS = 8
-const utf8 = new TextEncoder()
+// Keep the initial escalation explicit. The standing guidance already
+// contains the evidence, continuation and final-answer rules.
+const FULL_HINTS = 4
+const CONTINUE_MS = 60_000
 const PTC_BATCH_OPS = 6
-const PTC_RETRY_MS = 15_000
+const BATCH_RETRY_MS = 15_000
 const PTC_SLOW_RETRY_MS = 45_000
 const NATIVE_BATCH_CALLS = 8
 const BATCH_FOLLOW_MS = 60_000
@@ -82,15 +83,14 @@ export function detectLanguage(text) {
 /**
  * One instance per host. Use distinct IDs for concurrent execution streams.
  * @param {ProgressOptions} [defaults]
- * @param {{tiered?: boolean, now?: () => number}} [policy]
+ * @param {{tiered?: boolean, now?: () => number, stockGuidance?: () => boolean}} [policy]
  */
-export function createProgressMiddleware(defaults = {}, { tiered = false, now = Date.now } = {}) {
-  function reset(state, reported = false, visibleAt) {
+export function createProgressMiddleware(defaults = {}, { tiered = false, now = Date.now, stockGuidance } = {}) {
+  function reset(state, reported = false, visibleAt, turn) {
     if (!reported) {
       state.pauseHint = 'idle'
-      state.reminders = 0
-      state.bytes = 0
-    }
+      state.budget = new ReminderBudget(turn)
+    } else state.budget.reported()
     state.silent = 0
     state.nativeCalls = 0
     state.ptc = 0
@@ -107,13 +107,8 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       ? visibleAt : committed
     state.cooldownAt = reported ? state.since : null
   }
-  function reserve(state, instruction) {
-    if (state.reminders >= TURN_REMINDERS || instruction.length > TURN_BYTES) return false
-    const bytes = utf8.encode(instruction).length
-    if (state.bytes + bytes > TURN_BYTES) return false
-    state.bytes += bytes
-    state.reminders++
-    return true
+  function resting(budget, time) {
+    return budget.full || (!budget.slots && time - budget.lastAt < CONTINUE_MS)
   }
 
   /**
@@ -121,7 +116,7 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
    *   silent: number, ptc: number, nativeCalls: number, lastAtStep: number, level: number, strong: number,
    *   language: 'zh' | 'en', firstNudgeAt: number | null,
    *   readOnly: boolean | null, discovery: boolean | null,
-   *   reminders: number, bytes: number, since: number, cooldownAt: number | null,
+   *   budget: ReminderBudget, since: number, cooldownAt: number | null,
    *   pauseHint: 'idle' | 'armed' | 'ready' | 'spent'
    * }>}
    */
@@ -139,10 +134,33 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
   }
 
   return {
-    /** Start a user task, keeping the language across turns. @param {string} id */
-    startTurn(id) {
+    /** Whether another reminder would require retiring older messages. */
+    budgetExhausted(id) {
+      return tiered && !!sessions.get(id)?.budget.full
+    },
+
+    /** Skip disk and registry work during the time-only waiting period. */
+    skipStep(id) {
+      const state = sessions.get(id)
+      return tiered && !!state && resting(state.budget, now())
+    },
+
+    bindReminder(id, messageId) {
+      sessions.get(id)?.budget.bind(messageId)
+    },
+
+    budgetDiagnostics(id) {
+      return sessions.get(id)?.budget.diagnostics()
+    },
+
+    observeBudget(id, event, session) {
+      sessions.get(id)?.budget.observe(event, session)
+    },
+
+    /** Start a user task, keeping the language across turns. */
+    startTurn(id, turn) {
       const state = stateOf(id)
-      if (state) reset(state)
+      if (state) reset(state, false, undefined, turn)
     },
 
     /**
@@ -205,15 +223,18 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
      * Consume a reminder only when the host is ready to inject it.
      * @param {string} id
      * @param {ProgressOptions} [overrides] Settings for this request only.
+     * @param {() => boolean} [available] Check host coordination only when a reminder is due.
      */
-    beforeStep(id, overrides = {}) {
+    beforeStep(id, overrides = {}, available) {
       const state = sessions.get(id)
       if (!state || !(overrides.enabled ?? defaults.enabled ?? true)) return null
+      const time = now()
+      const { budget } = state
+      if (tiered && resting(budget, time)) return null
       const { everySteps, reminderZh, reminderEn, cooldownSeconds, fallbackSeconds } = { ...PROGRESS_DEFAULTS, ...defaults, ...overrides }
       if (!Number.isSafeInteger(everySteps) || everySteps < 1) return null
       const cooldownMs = (validSeconds('cooldownSeconds', cooldownSeconds) ? cooldownSeconds : PROGRESS_DEFAULTS.cooldownSeconds) * 1000
       const fallbackMs = (validSeconds('fallbackSeconds', fallbackSeconds) ? fallbackSeconds : PROGRESS_DEFAULTS.fallbackSeconds) * 1000
-      const time = now()
       const { language } = state
       let text = language === 'en' ? reminderEn : reminderZh
       if (typeof text !== 'string' || !text.trim()) return null
@@ -222,30 +243,47 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       // Close the first stock update before the model starts narrating
       // every tool call. This also consumes part of the same turn budget.
       if (tiered && state.cooldownAt !== null && time - state.cooldownAt < cooldownMs) {
-        if (!builtIn || state.pauseHint !== 'ready') return null
+        if (!builtIn || !budget.slots || state.pauseHint !== 'ready') return null
         const instruction = resumeQuietly[language]
-        if (!reserve(state, instruction)) return null
+        if ((available && !available()) || !budget.reserve(instruction, time)) return null
         state.pauseHint = 'spent'
         return { level: 0, trigger: 'pause', silent: 0, language, instruction }
       }
       if (state.silent === state.lastAtStep) return null
       const timed = tiered && time - state.since >= fallbackMs
       const bySteps = state.silent - state.lastAtStep >= everySteps
+      const late = tiered && builtIn && budget.issued >= FULL_HINTS
+      // When normal slots run out, keep a time-only path for sustained
+      // silence. A new fold never starts the clock or triggers a request.
+      if (tiered && !budget.slots && (!late || !timed || time - budget.lastAt < fallbackMs)) return null
+      // A late level-one nudge can land seconds before the original time
+      // deadline. Let that one serve both, including after a fresh fold.
+      if (late && cooldownMs > 0 && time - budget.lastAt < Math.min(CONTINUE_MS, fallbackMs)) return null
       // A slow batch can include an entire edit and test cycle in one step.
       // Step and time deadlines take priority over early opportunities.
       const eligible = tiered && builtIn && everySteps >= 3 && everySteps <= DSH_DEFAULT_STEPS
       const ptc = eligible && state.ptc > 0
       const batch = ptc && state.ptc >= PTC_BATCH_OPS
-      const firstBatch = batch && state.cooldownAt === null && state.reminders === 0 &&
+      const firstBatch = batch && state.cooldownAt === null && budget.issued === 0 &&
         state.silent >= (state.discovery ? 3 : 2)
-      const retry = ptc && state.reminders === 1 && state.firstNudgeAt !== null &&
-        time - state.firstNudgeAt >= (batch ? PTC_RETRY_MS : PTC_SLOW_RETRY_MS)
+      const retry = ptc && budget.issued === 1 && state.firstNudgeAt !== null &&
+        time - state.firstNudgeAt >= (batch ? BATCH_RETRY_MS : PTC_SLOW_RETRY_MS)
       const follow = eligible && (batch || state.nativeCalls >= NATIVE_BATCH_CALLS) &&
         state.cooldownAt !== null && cooldownMs > 0 && state.lastAtStep === 0 &&
         time - state.cooldownAt >= BATCH_FOLLOW_MS
-      if (!timed && (state.strong >= 2 || (!bySteps && !firstBatch && !retry && !follow))) return null
+      const continued = late && eligible && bySteps && time - budget.lastAt >= CONTINUE_MS
+      if (!timed && ((state.strong >= 2 && !continued) || (!bySteps && !firstBatch && !retry && !follow))) return null
+      // Fast reads can spend both strong prompts seconds apart right after
+      // cooldown. Space the retry so later work can supply a new finding.
+      // since is the last strong prompt here. An explicit time deadline wins.
+      if (!timed && eligible && cooldownMs > 0 && state.cooldownAt !== null &&
+        state.strong === 1 && time - state.since < BATCH_RETRY_MS) return null
       const level = Math.min(3, Math.max(state.level + 1, Math.floor(state.silent / everySteps), timed ? 2 : 1))
-      if (tiered && builtIn) {
+      // A user's own template may not define the short signal. Keep the
+      // original self-contained cues and no time-only extension in that case.
+      const compact = late && (!stockGuidance || stockGuidance())
+      if (tiered && !budget.slots && !compact) return null
+      if (!compact && tiered && builtIn) {
         if (language === 'zh' && level === 3 && state.cooldownAt !== null && state.strong === 1) {
           text = followUpRetryZh
         } else if (level > 1) text = escalated[language][level]
@@ -253,14 +291,18 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       }
       // The default tail is Chinese. Keep an English boundary on the first
       // English nudge, plus the inline boundary for custom or standalone text.
-      const inline = !tiered || !builtIn || (language === 'en' && state.reminders === 0)
-      const instruction = inline ? text + '\n\n' + PROGRESS_BOUNDARIES[language] : text
+      const inline = !tiered || !builtIn || (language === 'en' && budget.issued === 0)
+      let instruction = inline ? text + '\n\n' + PROGRESS_BOUNDARIES[language] : text
       if (!tiered) {
         state.silent = 0
       } else {
-        if (!reserve(state, instruction)) return null
+        if (available && !available()) return null
+        if (compact) {
+          instruction = budget.reserveHint(language, escalated[language][3], time)
+          if (!instruction) return null
+        } else if (!budget.reserve(instruction, time)) return null
         // Only operations after an unanswered first request can qualify.
-        if (builtIn && state.reminders === 1 && level === 1 && state.cooldownAt === null) {
+        if (builtIn && budget.issued === 1 && level === 1 && state.cooldownAt === null) {
           state.firstNudgeAt = time
           state.ptc = 0
         }

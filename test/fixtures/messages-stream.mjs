@@ -1,10 +1,10 @@
 // Synthetic Messages API events only. The fixture has no upstream connection.
-export function sendMessagesFixture(res, { model, n, text, call }) {
+export function sendMessagesFixture(res, { model, n, text, call, inputTokens = 10 }) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const send = (type, data) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n')
   send('message_start', { message: {
     id: 'msg_' + n, type: 'message', role: 'assistant', model, content: [],
-    stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 },
+    stop_reason: null, stop_sequence: null, usage: { input_tokens: inputTokens, output_tokens: 0 },
   } })
   let index = 0
   const block = (content_block, delta) => {

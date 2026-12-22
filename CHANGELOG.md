@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.6
+
+### Highlights
+
+- **Keep reminders available on long tasks.** After the first eight cues, timed reminders can continue before normal model requests. Built-in cues get shorter. Stage Prose makes no extra model calls.
+- **Reuse space after compaction.** Only confirmed removal of prior reminders by DSH restores their text allowance. A confirmed ACP fold can restore regular timing. The current turn can retain up to 64 dynamic reminders and 2,048 UTF-8 bytes of reminder text.
+- **Follow up on a missed cue.** If a short cue goes unanswered and another tool result arrives, the next scheduled reminder can use reclaimed space for a fuller sentence once per silent stretch. Nearby step and time reminders are combined late in the task.
+- **Tidy up ACP notices.** Hide standalone `billion-context` compression successes in intermediate replies. Range overlaps remain expandable. Errors and other warnings remain visible. Turn off the ACP display option to see the original text.
+- **Localize plugin details.** Installed names, descriptions, component information and short guides are available in Chinese and English. Discover cards still come from the selected market index.
+- **Preserve existing preferences.** Upgrades keep custom prompts and timing. Brief settings page remounts preserve unsaved edits. Fresh installs still default to six silent steps, a 60-second cooldown and a 90-second fallback.
+
+### 升级说明
+
+- **长任务到了后半程，也能继续提醒。** 前 8 条提醒用完后，模型如果还在调用工具、迟迟没有交代进展，插件仍可在下一次模型请求前按时间提醒。内置提醒会逐渐缩短，不额外调用模型。
+- **压缩后，腾出的空间可以接着用。** 只有 DSH 确认移除了旧提醒，才会退回相应的文字额度。本轮留在上下文里的动态提醒最多 64 条，提醒文字合计仍不超过 2,048 个 UTF-8 字节。
+- **漏报时补一句，避免连续催促。** 短提醒后模型仍没说话，工具又返回了新结果，如果压缩腾出的额度足够，下次提醒会换成更完整的一句话。同一段静默最多补强一次。长任务后半程，步数提醒和时间提醒挨得太近时会合并。
+- **精简压缩通知。** 默认隐藏任务过程中 `billion-context` 单独发出的普通 ACP 压缩成功通知。遇到压缩区间重叠，会留一条可展开的提示。错误和其他警告照常显示。在「设置 → 阶段输出」里关闭「精简 ACP 压缩通知」即可恢复原文。
+- **中文详情更好读。** 在中文 DSH 里，已安装的插件显示中文名称、简介和组件说明。中英文详情页都用一个排查重复请求的例子，展示执行中能看到什么、完成后会收起什么。发现页的卡片名称和简介仍由所选市场目录提供。
+- **升级保留原设置。** 从 1.0.5 升级会保留提醒频率和自定义文案。设置页短暂重载时，正在编辑的草稿也会保留。新安装仍默认连续静默 6 步、汇报后冷却 60 秒、时间兜底 90 秒。
+
 ## 1.0.5 · 2026-12-20
 
 ### Highlights

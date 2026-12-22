@@ -1,0 +1,36 @@
+[data-chat-flow-kind="assistant-step"][data-chat-group-part="response"]:has([data-text-interaction-source]:only-child > p[data-dsh-stage-acp="success"]:only-child) {
+  margin-block-start: 0;
+}
+[data-chat-flow-kind="assistant-step"][data-chat-group-part="response"] :is(
+  p[data-dsh-stage-acp="success"],
+  button[data-dsh-stage-acp-toggle][aria-expanded="false"] + p[data-dsh-stage-acp="overlap"]
+) {
+  display: none;
+}
+button[data-dsh-stage-acp-toggle] {
+  display: inline-flex;
+  align-items: center;
+  gap: .45em;
+  font: inherit;
+  font-size: .92em;
+  color: inherit;
+  opacity: .78;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+button[data-dsh-stage-acp-toggle]:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+button[data-dsh-stage-acp-toggle]::before {
+  content: '';
+  width: .4em;
+  height: .4em;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+button[data-dsh-stage-acp-toggle][aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}

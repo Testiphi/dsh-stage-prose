@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Stage Prose",
-    "description": "Live progress updates during long tasks, auto-folded on completion."
+    "description": "Get Codex-style progress updates in DSH chat while tools run. Updates fold away when the task ends.",
+    "detail": "docs/DETAIL.en.md"
   }
 }

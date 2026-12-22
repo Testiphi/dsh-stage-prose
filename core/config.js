@@ -8,6 +8,7 @@ import { TIME_POLICY_BOUNDS, validSeconds } from './progress.js'
 const defaults = new URL('../defaults/', import.meta.url)
 // Previously shipped guidance.md templates. Keep user files intact.
 const legacyGuidance = new Set([
+  '134ee07f18466da79d3560eaf459224be7e8d5909e6fa61de0ad17bf00e5d9f2',
   '9554cf8b6b5c9dff59642c759880ac5da36b2cefc70c7f2c3f71e3c9ea298d81',
   '42058cd1fb69ec3057a5b52b5ebc91aa4492af6fec0fbc9fc4d627024f3221a6',
   '9f2785853420eacf08cf58b4ef27c5c8c3c6ca3f0b80f072422fec8f691b7c5b',
@@ -55,7 +56,7 @@ export function initializeData(dir, legacyDir) {
 
 export function settingsFrom(parsed) {
   const settings = { ...DEFAULTS }
-  for (const key of ['enabled', 'debugLog', 'retainProse', 'coordinateTimeline']) {
+  for (const key of ['enabled', 'debugLog', 'retainProse', 'compactAcp', 'coordinateTimeline']) {
     if (typeof parsed[key] === 'boolean') settings[key] = parsed[key]
   }
   if (Number.isInteger(parsed.everySteps) && parsed.everySteps >= 1 && parsed.everySteps <= 50) {
@@ -110,8 +111,15 @@ export function openConfig() {
       return cachedSettings
     } catch { return DEFAULTS }
   }
+  let previousGuidance, cachedGuidance
   function readGuidance() {
-    try { return effectiveGuidance(readFileSync(guidancePath, 'utf8'), defaultGuidance).trim() || defaultGuidance }
+    try {
+      const source = readFileSync(guidancePath, 'utf8')
+      if (source === previousGuidance) return cachedGuidance
+      cachedGuidance = effectiveGuidance(source, defaultGuidance).trim() || defaultGuidance
+      previousGuidance = source
+      return cachedGuidance
+    }
     catch { return defaultGuidance }
   }
   return { dir, settingsPath, guidancePath, defaultGuidance, readSettings, readGuidance }

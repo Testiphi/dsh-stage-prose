@@ -1,4 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { foldReceipt } from '../core/receipts.js'
+import { installReceiptView } from '../client/receipts.js'
 import { stylesheet } from '../adapters/dsh-0.2.js'
 import { installSettingsPage } from '../client/settings.js'
 
@@ -25,9 +27,25 @@ window.__ModuleLoader__.load({
           return () => retentionStyle?.remove()
         }, 'stage-prose.styles')
         ctx.inject?.(['slots', 'locale', 'connection', 'configForms'], scope => {
+          let restoreAcp
+          const installReceipts = ${installReceiptView.toString()}
+          const classify = ${foldReceipt.toString()}
+          function applyDisplay(settings) {
+            applyRetention(settings?.retainProse === true)
+            if (settings?.compactAcp === true) {
+              restoreAcp ??= installReceipts(classify, scope.locale, ${JSON.stringify(lf(readFileSync(new URL('../client/receipts.css', import.meta.url), 'utf8')))})
+            } else {
+              restoreAcp?.()
+              restoreAcp = undefined
+            }
+          }
+          scope.effect(() => {
+            applyDisplay(globalThis.__DSH_STAGE_PROSE__)
+            return () => restoreAcp?.()
+          }, 'stage-prose.receipts')
           let Switch
           try { Switch = require('@deepseek-ai/dsh-client-ui-primitives/client').Switch } catch { /* Older clients use a checkbox. */ }
-          (${installSettingsPage.toString()})(scope, require('react'), Switch, applyRetention, ${JSON.stringify(lf(readFileSync(new URL('../client/settings.css', import.meta.url), 'utf8')))})
+          (${installSettingsPage.toString()})(scope, require('react'), Switch, applyDisplay, ${JSON.stringify(lf(readFileSync(new URL('../client/settings.css', import.meta.url), 'utf8')))})
         })
       },
     }

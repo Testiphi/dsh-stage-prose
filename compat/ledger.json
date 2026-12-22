@@ -1,5 +1,12 @@
 {
-  "pluginRelease": "1.0.5",
+  "pluginRelease": "1.0.6",
+  "stageProse106": {
+    "package": "1.0.6",
+    "scope": "Isolated installation, bilingual Discover and Installed views, ACP display and reminder scheduling on DSH 0.3.0-rc.1 and 0.3.0-rc.2. The local Discover fixture does not predict when a public index will refresh.",
+    "modelTrial": "The official API trial used 1.0.6-rc.3. Its runtime is unchanged in 1.0.6. Scripted tests and trace replays do not measure model compliance.",
+    "limitations": "The 2,048-byte limit covers retained dynamic reminder text for the current turn. It excludes message envelopes and summaries. Updates depend on the model and the next normal request.",
+    "details": ["compat/dsh-106-validation.md", "compat/dsh-106-rc3-official.md"]
+  },
   "stageProse105": {
     "checkedOn": "2026-12-20",
     "desktop": "DSH 0.3.0-rc.1 with WorkBuddy CN, DeepSeek-V4.1-Flash High, PTC, billion-context 0.1.219 and an existing three-step setting.",

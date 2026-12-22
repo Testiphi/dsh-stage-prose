@@ -1,8 +1,8 @@
 {
   "name": "dsh-stage-prose",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "type": "module",
-  "description": "Brief progress updates in DeepSeek Harness conversations, with silent-step reminders, automatic folding and Timeline coordination.",
+  "description": "阶段输出 · 长任务中汇报进度，完成后自动折叠。Codex-style progress updates in DeepSeek Harness chat, folded on completion.",
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
     "dsh": ">=0.2.1-rc.3 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
@@ -21,6 +21,8 @@
     "cordis.patch.yml",
     "defaults",
     "locale",
+    "docs/DETAIL.zh.md",
+    "docs/DETAIL.en.md",
     "icon.svg",
     "README.md",
     "README.zh.md",
@@ -52,6 +54,7 @@
     "url": "https://github.com/Testiphi/dsh-stage-prose/issues"
   },
   "icon": "./icon.svg",
+  "author": "Testiphi",
   "license": "MIT",
   "publishConfig": {
     "access": "public",
@@ -64,16 +67,17 @@
     "progress-updates",
     "progress-narration",
     "stage-prose",
-    "step-progress",
-    "live-status",
+    "阶段输出",
+    "进度汇报",
     "long-tasks",
     "auto-fold",
     "agent-workflow"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node test/smoke.mjs && node --test test/progress.mjs test/build.mjs test/config.mjs test/contract.mjs test/settings-api.mjs",
+    "test": "node test/smoke.mjs && node --test test/progress.mjs test/budget.mjs test/build.mjs test/config.mjs test/contract.mjs test/settings-api.mjs test/detail.mjs",
     "test:settings-web": "node test/settings-web.mjs",
+    "test:detail-web": "node test/detail-web.mjs",
     "prepack": "node scripts/build.mjs --check"
   },
   "devDependencies": {

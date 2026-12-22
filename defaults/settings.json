@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "enabled": true,
   "retainProse": false,
+  "compactAcp": true,
   "coordinateTimeline": true,
   "everySteps": 6,
   "cooldownSeconds": 60,

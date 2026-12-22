@@ -1,5 +1,6 @@
 // Offline DSH hook simulation. Only the optional historical comparison needs local Git objects.
 // Usage: node test/probe-context.mjs [--compare-1.0.1] [--compare-1.0.4] [--compaction]
+import { overlap, success } from './fixtures/fold-receipts.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -84,7 +85,8 @@ async function compressionTrial(handlers, everySteps, { compact, receipts, quiet
     // A visible plugin receipt in assistant text is a separate event shape
     // from a native checkpoint. The first is placed at the step threshold.
     if (receipts && [everySteps, 61, 411].includes(step)) {
-      content.unshift({ type: 'text', text: '\n📦 [ACP] Compressed m00001–m00026 → 1 block(s), ~873 tokens saved.] folded at 2026-12-17 09:16:54\n' })
+      const receipt = step === 61 ? success : overlap
+      content.unshift({ type: 'text', text: '\n' + receipt + '\n' })
     }
     setClock(step * 6000)
     emit('assistant/message', { message: { content } })
@@ -144,8 +146,8 @@ async function probe(root, everySteps) {
         emit('assistant/message', { message: { content } })
       }
       if (root === project) {
-        assert(messages <= 8 && bytes <= 2048)
-        assert(messages > 0)
+        assert(messages <= 64 && bytes <= 2048)
+        assert(messages > 24)
         if (behavior === 'answers') assert(reports > 0)
       }
       output.push({ version, everySteps, task, behavior, staticBytes, messages, bytes, reports })
@@ -172,8 +174,8 @@ async function probe(root, everySteps) {
         assert.ok(marked[0][0] > control[0][0])
       }
       const bytes = actual.reduce((total, [, text]) => total + Buffer.byteLength(text), 0)
-      if (root === project) assert.ok(actual.length <= 8 && bytes <= 2048)
-      if (root === project && !quiet) assert.ok(actual.some(([step]) => step > 30))
+      if (root === project) assert.ok(actual.length <= 64 && bytes <= 2048)
+      if (root === project && !quiet) assert.ok(actual.some(([step]) => step > 450))
       if (quiet) assert.equal(actual.length, 0)
       else assert.equal(actual[0][0], everySteps + 1)
       output.push({ version, everySteps, behavior, checkpoints: 3, sameSchedule: true,

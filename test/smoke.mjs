@@ -73,6 +73,7 @@ try {
   const injections = []
   events.index[0](injections)
   check('legacy settings default to native completion folding', injections[0]?.value.retainProse === false)
+  check('legacy settings use compact ACP notices', injections[0]?.value.compactAcp === true)
   check('mount log written', existsSync(join(data, 'diagnostics.log'))
     && readFileSync(join(data, 'diagnostics.log'), 'utf8').includes('mount'))
 
@@ -311,7 +312,35 @@ try {
   const enMultiBlock = await preStep(13, 3)
   check('multi-block user message uses last text block for English language detection', enMultiBlock.messages[0]?.content[0]?.text.endsWith(PROGRESS_BOUNDARIES.en))
 
+  // An exhausted turn should not read the host registry on every later step.
+  let lookups = 0
+  fakeCtx.get = () => { lookups++; return undefined }
+  writeFileSync(SETTINGS_PATH, JSON.stringify({ schemaVersion: 2, debugLog: true, everySteps: 1, cooldownSeconds: 0 }))
+  emit({ type: 'turn/start' })
+  userSays('检查配置。')
+  let sent = 0
+  for (let step = 1; step <= 8; step++) {
+    silent()
+    sent += (await preStep(20, step + 1)).messages.length
+    narrated()
+  }
+  check('eight reminders use the shared budget even across progress updates', sent === 8)
+  const lookupsAtCap = lookups
+  for (let step = 10; step <= 100; step++) {
+    silent()
+    sent += (await preStep(20, step)).messages.length
+  }
+  check('exhausted turns skip further reminders and host lookups', sent === 8 && lookupsAtCap > 0 && lookups === lookupsAtCap)
+  writeFileSync(SETTINGS_PATH, JSON.stringify({ schemaVersion: 2, everySteps: 2 }))
+  emit({ type: 'turn/start' })
+  silent()
+  const first = await preStep(21, 2)
+  silent()
+  const second = await preStep(21, 3)
+  check('the next turn uses the current settings', !first.messages.length && second.messages.length === 1)
+
   const log = readFileSync(join(data, 'diagnostics.log'), 'utf8')
+  check('the eighth reminder marks the switch to time-only updates', (log.match(/ turn=20 .*budget=time-only/g) ?? []).length === 1)
   check('nudge logged', log.includes('nudge session=main'))
   check('no paths or results in the log', !log.includes('PRIVATE_'))
   check('no unexpected files in home', readdirSync(home).every(name => name === 'plugin-data'), readdirSync(home).join(','))
