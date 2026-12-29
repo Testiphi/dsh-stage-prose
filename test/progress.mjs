@@ -599,7 +599,7 @@ test('one quiet continuation follows the first stock report with tools, even aft
       p.endStep('review', report)
       const hint = p.beforeStep('review')
       assert.deepEqual([hint.trigger, hint.level, hint.silent], ['pause', 0, 0])
-      assert.match(hint.instruction, hint.language === 'en' ? /silently/ : /本次提醒已结束.*下次提醒前只调用工具.*不再写过程正文/)
+      assert.match(hint.instruction, hint.language === 'en' ? /Group updates.*Report new facts on cue/ : /本次提醒已结束.*同类合并.*新提醒照常报/)
       assert.equal(p.beforeStep('review'), null)
       p.endStep('review', report)
       assert.equal(p.beforeStep('review'), null)
@@ -1239,7 +1239,9 @@ test('Desktop schedules survive both tool-only compression and visible receipt l
         task === 'stock' && cue[0] === 38 ? [43, 3, 'steps', 38] : cue)
       if (task === 'stock') expected.push([73, 3, 'steps', 68])
       assert.deepEqual(sent, expected, task)
-      assert.equal(bytes, 675)
+      // No native replacement in this fixture. Only the first part of
+      // the quiet continuation is used, saving 42 bytes over dev.1.
+      assert.equal(bytes, 621)
       assert.ok(sent.length <= 8 && bytes <= 2048)
     }
   }

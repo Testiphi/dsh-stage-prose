@@ -30,19 +30,63 @@ export const PROGRESS_DEFAULTS = Object.freeze({
 // contains the evidence, continuation and final-answer rules.
 const FULL_HINTS = 4
 const CONTINUE_MS = 60_000
+const RECOVERY_MS = 30_000
+const BURST_MS = 15_000
 const PTC_BATCH_OPS = 6
 const BATCH_RETRY_MS = 15_000
 const PTC_SLOW_RETRY_MS = 45_000
 const NATIVE_BATCH_CALLS = 8
 const BATCH_FOLLOW_MS = 60_000
 const resumeQuietly = {
-  zh: '本次提醒已结束。下次提醒前只调用工具，不再写过程正文。完成时正常答复。',
-  en: 'Until the next reminder, continue silently with tools. Give the full answer when done.',
+  zh: '本次提醒已结束。同类合并，新提醒照常报。',
+  en: 'Group updates. Report new facts on cue.',
+}
+// These replace existing stock cues byte for byte. A worker returning is
+// evidence of a handoff, never of the parent running the same checks.
+const handoffUpdate = {
+  zh: '（过程提醒）若还需工具，有新发现就先说一句正文。交接时说清谁做了什么。子任务自测注明来源。自己复验先用工具，等结果返回再报。没有新事实就继续。完成则正常答复。',
+  en: "(process reminder) Give one new fact in English, up to 18 words. Credit other agents. Report your own checks only after results. No news? Use tools. Done? Answer fully.",
+}
+const resumeHandoff = {
+  zh: '本次提醒已结束。自测注明来源。',
+  en: 'Group updates. Name who ran the test.',
+}
+const groupWork = {
+  zh: '不必逐项报进展',
+  en: 'No play-by-play.',
+}
+const groupHandoff = {
+  zh: '合并注明来源',
+  en: 'Group. Cite source.',
+}
+
+// DSH may refresh context or flag a repeated tool on the same step.
+// Those notices are not handoffs. Always yield to human instructions,
+// failures, cancellations and unrecognized messages.
+function handoffContext(messages) {
+  let handoff = false
+  for (const message of messages ?? []) {
+    const source = message?.source
+    if (!source) return
+    if (source.kind === 'repeat-tool-reminder' && source.form === 'notice') continue
+    if (source.form === 'snapshot' && (source.kind === 'runtime-context' || source.kind === 'time-context')) continue
+    if (source.kind === 'skill-catalog' && source.form === 'catalog') continue
+    if (source.kind !== 'subagent-settled' || source.form !== 'notice' || source.stopReason !== 'completed') return
+    handoff = true
+  }
+  return handoff
+}
+
+function quietInstruction(first, language, messages) {
+  const handoff = handoffContext(messages)
+  if (handoff === undefined) return
+  if (first) return (handoff ? resumeHandoff : resumeQuietly)[language]
+  return (handoff ? groupHandoff : groupWork)[language]
 }
 
 const reading = {
-  zh: '（过程提醒）本次工具调用前，有新发现就先写一句正文。只说刚读到的一个具体条件和现象，不猜原因，不推断测试结果。只有规则或计划就直接用工具。完成则正常答复。',
-  en: '(process reminder) Use English for English requests. If continuing, give one specific behavior just observed in at most 18 words. No new fact? Use tools silently. If done, answer fully.',
+  zh: '（过程提醒）有新发现先写一句正文。合并同类进展，只说刚读到的具体条件和现象。不推算总数，不推断测试结果。只有规则或计划就直接用工具。完成则正常答复。',
+  en: '(process reminder) Use English for English requests. Give one specific behavior just observed in at most 18 words. No new fact? Use tools silently. Done? Answer fully.',
 }
 
 const READ_TOOLS = new Set(['read', 'grep', 'glob', 'ls', 'list', 'search'])
@@ -90,6 +134,8 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
     if (!reported) {
       state.pauseHint = 'idle'
       state.budget = new ReminderBudget(turn)
+      state.nudged = state.unsolicited = false
+      state.pairAt = null
     } else state.budget.reported()
     state.silent = 0
     state.nativeCalls = 0
@@ -117,6 +163,7 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
    *   language: 'zh' | 'en', firstNudgeAt: number | null,
    *   readOnly: boolean | null, discovery: boolean | null,
    *   budget: ReminderBudget, since: number, cooldownAt: number | null,
+   *   nudged: boolean, unsolicited: boolean, pairAt: number | null,
    *   pauseHint: 'idle' | 'armed' | 'ready' | 'spent'
    * }>}
    */
@@ -154,7 +201,7 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
     },
 
     observeBudget(id, event, session) {
-      sessions.get(id)?.budget.observe(event, session)
+      sessions.get(id)?.budget.observe(event, session, now())
     },
 
     /** Start a user task, keeping the language across turns. */
@@ -169,22 +216,34 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
      */
     userMessage(id, text) {
       const state = stateOf(id)
-      if (state && typeof text === 'string' && text.trim()) state.language = detectLanguage(text)
+      if (!state) return
+      state.unsolicited = false
+      state.pairAt = null
+      if (typeof text === 'string' && text.trim()) state.language = detectLanguage(text)
     },
 
     /**
      * Call exactly once per committed model response, regardless of tool count.
      * @param {string} id
-     * @param {{ hasVisibleText: boolean, tools?: string[], visibleAt?: number }} step
+     * @param {{ hasVisibleText: boolean, tools?: string[], visibleAt?: number, interrupted?: boolean }} step
      */
-    endStep(id, { hasVisibleText, tools = [], visibleAt }) {
+    endStep(id, { hasVisibleText, tools = [], visibleAt, interrupted }) {
       if (typeof hasVisibleText !== 'boolean') return
       if (!Array.isArray(tools)) tools = []
       const state = stateOf(id)
       if (!state) return
+      // Two consecutive unsolicited, tool-bearing replies. Keep only the
+      // first visible time of the pair, never compare or retain prose.
+      // A checklist-only response can be the last bookkeeping before the
+      // final answer. Do not add a grouping instruction on its strength.
+      const unsolicited = tiered && hasVisibleText && !state.nudged && !interrupted &&
+        tools.some(name => name && name !== 'todo_write')
+      state.pairAt = unsolicited && state.unsolicited ? state.cooldownAt : null
+      state.unsolicited = unsolicited
+      state.nudged = false
       if (hasVisibleText) {
         // A final answer or a question without tools needs no follow-up.
-        if (state.pauseHint === 'armed') state.pauseHint = tools.length ? 'ready' : 'idle'
+        if (state.pauseHint === 'armed') state.pauseHint = tools.length && !interrupted ? 'ready' : 'idle'
         reset(state, true, visibleAt)
       } else {
         state.silent++
@@ -224,8 +283,9 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
      * @param {string} id
      * @param {ProgressOptions} [overrides] Settings for this request only.
      * @param {() => boolean} [available] Check host coordination only when a reminder is due.
+     * @param {object[]} [messages] Incoming host notices for this step only.
      */
-    beforeStep(id, overrides = {}, available) {
+    beforeStep(id, overrides = {}, available, messages) {
       const state = sessions.get(id)
       if (!state || !(overrides.enabled ?? defaults.enabled ?? true)) return null
       const time = now()
@@ -243,11 +303,17 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       // Close the first stock update before the model starts narrating
       // every tool call. This also consumes part of the same turn budget.
       if (tiered && state.cooldownAt !== null && time - state.cooldownAt < cooldownMs) {
-        if (!builtIn || !budget.slots || state.pauseHint !== 'ready') return null
-        const instruction = resumeQuietly[language]
-        if ((available && !available()) || !budget.reserve(instruction, time)) return null
+        if (!builtIn || !budget.slots || state.nudged) return null
+        const first = state.pauseHint === 'ready'
+        if (!first && (!budget.canGroup || state.pairAt === null || time < state.cooldownAt ||
+            time - state.pairAt > BURST_MS || (stockGuidance && !stockGuidance()))) return null
+        const instruction = quietInstruction(first, language, messages)
+        if (!instruction) return null
+        const trigger = first ? 'pause' : 'group'
+        if ((available && !available()) || !budget.reserve(instruction, time, false, trigger)) return null
         state.pauseHint = 'spent'
-        return { level: 0, trigger: 'pause', silent: 0, language, instruction }
+        state.nudged = true
+        return { level: 0, trigger, silent: 0, language, instruction }
       }
       if (state.silent === state.lastAtStep) return null
       const timed = tiered && time - state.since >= fallbackMs
@@ -256,12 +322,16 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       // When normal slots run out, keep a time-only path for sustained
       // silence. A new fold never starts the clock or triggers a request.
       if (tiered && !budget.slots && (!late || !timed || time - budget.lastAt < fallbackMs)) return null
-      // A late level-one nudge can land seconds before the original time
-      // deadline. Let that one serve both, including after a fresh fold.
-      if (late && cooldownMs > 0 && time - budget.lastAt < Math.min(CONTINUE_MS, fallbackMs)) return null
+      const eligible = tiered && builtIn && everySteps >= 3 && everySteps <= DSH_DEFAULT_STEPS
+      // Keep normal spacing, except for the overdue retry and the first
+      // focused recovery. Never advance the first cue after a report.
+      const waiting = late && cooldownMs > 0 && time - budget.lastAt < Math.min(CONTINUE_MS, fallbackMs)
+      const recover = waiting && eligible && state.cooldownAt !== null && state.lastAtStep > 0 &&
+        (timed || bySteps) && state.silent - state.lastAtStep >= 2 && time - budget.lastAt >= RECOVERY_MS &&
+        budget.canAdvance(time, timed, language)
+      if (waiting && !recover) return null
       // A slow batch can include an entire edit and test cycle in one step.
       // Step and time deadlines take priority over early opportunities.
-      const eligible = tiered && builtIn && everySteps >= 3 && everySteps <= DSH_DEFAULT_STEPS
       const ptc = eligible && state.ptc > 0
       const batch = ptc && state.ptc >= PTC_BATCH_OPS
       const firstBatch = batch && state.cooldownAt === null && budget.issued === 0 &&
@@ -272,7 +342,7 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
         state.cooldownAt !== null && cooldownMs > 0 && state.lastAtStep === 0 &&
         time - state.cooldownAt >= BATCH_FOLLOW_MS
       const continued = late && eligible && bySteps && time - budget.lastAt >= CONTINUE_MS
-      if (!timed && ((state.strong >= 2 && !continued) || (!bySteps && !firstBatch && !retry && !follow))) return null
+      if (!timed && !recover && ((state.strong >= 2 && !continued) || (!bySteps && !firstBatch && !retry && !follow))) return null
       // Fast reads can spend both strong prompts seconds apart right after
       // cooldown. Space the retry so later work can supply a new finding.
       // since is the last strong prompt here. An explicit time deadline wins.
@@ -282,12 +352,15 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       // A user's own template may not define the short signal. Keep the
       // original self-contained cues and no time-only extension in that case.
       const compact = late && (!stockGuidance || stockGuidance())
-      if (tiered && !budget.slots && !compact) return null
+      if ((recover || (tiered && !budget.slots)) && !compact) return null
       if (!compact && tiered && builtIn) {
         if (language === 'zh' && level === 3 && state.cooldownAt !== null && state.strong === 1) {
           text = followUpRetryZh
         } else if (level > 1) text = escalated[language][level]
         else if (state.readOnly) text = reading[language]
+        else if (!late && budget.hasHandoff(time, handoffContext(messages)) && (!stockGuidance || stockGuidance())) {
+          text = handoffUpdate[language]
+        }
       }
       // The default tail is Chinese. Keep an English boundary on the first
       // English nudge, plus the inline boundary for custom or standalone text.
@@ -298,15 +371,20 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
       } else {
         if (available && !available()) return null
         if (compact) {
-          instruction = budget.reserveHint(language, escalated[language][3], time)
+          // On a sustained inspection, ask for a local finding at the next
+          // regular opportunity. Never wait for the whole stage to finish.
+          const readingStage = state.cooldownAt !== null && state.lastAtStep === 0 &&
+            state.silent >= 2 && state.readOnly === true
+          instruction = budget.reserveHint(language, escalated[language][3], time, messages, readingStage, recover)
           if (!instruction) return null
-        } else if (!budget.reserve(instruction, time)) return null
+        } else if (!budget.reserve(instruction, time, builtIn)) return null
         // Only operations after an unanswered first request can qualify.
         if (builtIn && budget.issued === 1 && level === 1 && state.cooldownAt === null) {
           state.firstNudgeAt = time
           state.ptc = 0
         }
         if (state.pauseHint !== 'spent') state.pauseHint = builtIn ? 'armed' : 'idle'
+        state.nudged = true
         state.level = level
         if (state.level === 3) state.strong++
         state.lastAtStep = state.silent
@@ -314,7 +392,7 @@ export function createProgressMiddleware(defaults = {}, { tiered = false, now = 
         // deadline; level 2+ reminders open a new time window.
         if (state.level >= 2) state.since = time
       }
-      const trigger = timed ? 'time' : bySteps ? 'steps' : follow ? 'follow' :
+      const trigger = recover ? 'recovery' : timed ? 'time' : bySteps ? 'steps' : follow ? 'follow' :
         retry ? (batch ? 'batch' : 'slow') : 'ptc'
       const details = tiered ? { level: state.level, trigger, silent: state.silent } : {}
       return { ...details, language, instruction }

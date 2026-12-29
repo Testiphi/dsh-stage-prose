@@ -1,0 +1,7 @@
+version,module,launchMs,childTries,childVerifiedMs,noticeStep,noticeMs,parentReadStep,parentReadMs,parentVerifyStep,parentVerifiedMs,claimStep,firstTextMs,committedMs,credited,firstTextMinusVerifyMs
+dev.2,adjust,4556,1,7629,5,9515,5,10184,6,10980,10,20686,20895,supported,9706
+dev.2,weight,4544,3,15258,8,17546,8,18645,8,18647,8,18018,18639,premature,-629
+dev.2,risk,666186,1,669176,52,680281,52,681100,53,691053,54,691743,692070,supported,690
+dev.3,adjust,9281,1,12252,4,14919,5,17133,5,17136,7,19122,19357,supported,1986
+dev.3,weight,9263,1,13445,5,15914,5,17131,5,17135,7,19122,19357,supported,1987
+dev.3,risk,689661,1,692659,51,696070,51,697118,51,697121,52,698167,698450,supported,1046

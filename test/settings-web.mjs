@@ -32,7 +32,10 @@ const stock=process.env.STAGE_STOCK==='1';
 const nativeBatch=process.env.STAGE_NATIVE_BATCH==='1';
 const foldNotices=process.env.STAGE_FOLD_RECEIPTS==='1';
 const renewal=process.env.STAGE_TEST_RENEWAL;
-if(renewal)assert(['flat','drop','next'].includes(renewal)&&stock&&!slow&&!nativeBatch&&!quietTest&&!timelineTest&&!foldNotices);
+const recovery=renewal==='recovery';
+const readingStage=renewal==='stage';
+const finalStep=readingStage?31:22;
+if(renewal)assert(['flat','drop','next','recovery','stage'].includes(renewal)&&stock&&!slow&&!nativeBatch&&!quietTest&&!timelineTest&&!foldNotices);
 assert(!foldNotices||(stock&&!slow&&!nativeBatch&&!quietTest&&!timelineTest),'Use stock reminders for the compression fixture');
 // Synthetic text only. No third-party compression plugin is loaded.
 const receipts=[success,overlap];
@@ -62,33 +65,44 @@ const server=createServer(async(req,res)=>{
    : input.messages.filter(m=>m.role==='tool').length;
  const last=input.messages.at(-1);
  const containsTool=messagesApi&&Array.isArray(last.content)&&last.content.some(b=>b.type==='tool_result');
- const hasReminder=JSON.stringify(last.content).includes(marker);
  const lastText=typeof last.content==='string'?last.content:last.content?.find?.(b=>b.type==='text')?.text;
+ const focus=stock&&last.role==='user'&&lastText==='先报具体发现';
+ const scoped=stock&&last.role==='user'&&lastText==='先报单项发现';
+ const refresh=stock&&last.role==='user'&&lastText==='先报一项新发现，不累加';
+ const hasReminder=focus||scoped||refresh||JSON.stringify(last.content).includes(marker);
  requests.push({
    evidenceGate:/有新(?:事实|发现)/.test(JSON.stringify(last.content)),
    lastRole:last.role,containsTool,hasReminder,hasPause:JSON.stringify(last.content).includes('本次提醒已结束'),
    ...(renewal&&hasReminder?{bytes:Buffer.byteLength(lastText)}:{}),
-   guidance:context.includes(stock?'只说一件从原任务看不出来的新事实':'UI_GUIDANCE_20261127'),
-   tail:context.includes(stock?'汇报提醒：':'UI_TAIL_20261127'),
+   ...(recovery?{focus}:{}),
+   ...(readingStage?{scoped,refresh}:{}),
+   guidance:stock?context.includes('阶段未完也报已核实的发现或阻碍')&&context.includes('亲自复验须等该项结果返回再报')&&
+     context.includes('报单项，不累加、不套旧数。省去已报数字、实例和计划'):context.includes('UI_GUIDANCE_20261127'),
+   tail:context.includes(stock?'平时用工具，新提醒先报新发现，不推算总数':'UI_TAIL_20261127'),
    n,stage:context.includes(marker),
    timeline:context.includes('Task progress checkpoint:'),toolResults,
  });
  console.log(JSON.stringify(requests.at(-1)));
  if(renewal){
-  // Same scripted turns, varying only when billed input shrinks. Step 17
-  // comes after eight regular nudges. No upstream compression service.
-  assert(n<=22);
-  const inputTokens=renewal==='flat'||n<(renewal==='drop'?17:18)?16000:14000;
-  const text=n===22?final:n===17?success:n%2===0?'已核对第'+n+'项。':'';
-  if(messagesApi)return sendMessagesFixture(res,{model,n,call:n<22,text,inputTokens});
+  // No upstream service. Reopen slots after eight regular messages.
+  // The stage case has two silent reads between updates, with no misses.
+  assert(n<=finalStep);
+  const receiptStep=readingStage?25:17;
+  const inputTokens=renewal==='flat'||n<receiptStep+Number(renewal==='next')?16000:14000;
+  // Leave requests seven and eight unanswered, then supply a receipt
+  // and a real fixture read. Step 18 is the first eligible compact hint.
+  const silent=recovery&&n>=14&&n<=16;
+  const update=n%(readingStage?3:2)===0&&!silent;
+  const text=n===finalStep?final:n===receiptStep?success:update?'已核对第'+n+'项。':'';
+  if(messagesApi)return sendMessagesFixture(res,{model,n,call:n<finalStep,text,inputTokens});
   res.writeHead(200,{'Content-Type':'text/event-stream'});
   const chunk=(delta,finish_reason=null,usage)=>res.write('data: '+JSON.stringify({
     id:'step-'+n,object:'chat.completion.chunk',created:1,model,choices:[{index:0,delta,finish_reason}],usage,
   })+'\n\n');
   chunk({role:'assistant'});
   if(text)chunk({content:text});
-  if(n<22)chunk({tool_calls:[{index:0,id:'read-'+n,type:'function',function:{name:'read',arguments:JSON.stringify({file_path:'fixture.txt'})}}]});
-  chunk({},n<22?'tool_calls':'stop',{prompt_tokens:inputTokens,completion_tokens:10,total_tokens:inputTokens+10});
+  if(n<finalStep)chunk({tool_calls:[{index:0,id:'read-'+n,type:'function',function:{name:'read',arguments:JSON.stringify({file_path:'fixture.txt'})}}]});
+  chunk({},n<finalStep?'tool_calls':'stop',{prompt_tokens:inputTokens,completion_tokens:10,total_tokens:inputTokens+10});
   res.end('data: [DONE]\n\n');return;
  }
  assert(n<=6);
@@ -303,7 +317,7 @@ try{
  if(stock){
   // Switch only the disposable profile back to the package's own wording.
   const overrides=await disk();
-  if(renewal)Object.assign(overrides,{everySteps:1,cooldownSeconds:0,fallbackSeconds:90});
+  if(renewal)Object.assign(overrides,{everySteps:readingStage?2:1,cooldownSeconds:0,fallbackSeconds:90});
   if(nativeBatch)Object.assign(overrides,{everySteps:6,cooldownSeconds:60,fallbackSeconds:90});
   for(const key of ['tailReminder','reminderZh','reminderEn'])delete overrides[key];
   await writeFile(join(data,'settings.json'),JSON.stringify(overrides));
@@ -315,11 +329,11 @@ try{
  if(renewal){
   await page.getByText(final,{exact:true}).waitFor({timeout:60000});
   const sent=requests.filter(r=>r.hasReminder);
-  const expected=[2,4,6,8,10,12,14,16];
-  if(renewal==='drop')expected.push(18);
-  if(renewal!=='flat')expected.push(20,22);
-  assert.equal(requests.length,22);
-  assert.deepEqual(requests.map(r=>r.toolResults),Array.from({length:22},(_,i)=>i));
+  const expected=readingStage?[3,6,9,12,15,18,21,24,27,30]:[2,4,6,8,10,12,14,recovery?15:16];
+  if(renewal==='drop'||recovery)expected.push(18);
+  if(!readingStage&&renewal!=='flat')expected.push(20,22);
+  assert.equal(requests.length,finalStep);
+  assert.deepEqual(requests.map(r=>r.toolResults),Array.from({length:finalStep},(_,i)=>i));
   assert.deepEqual(sent.map(r=>r.n),expected);
   assert(sent.every(r=>r.lastRole==='user'&&!r.containsTool&&r.guidance&&r.tail));
   assert(sent.slice(4).every(r=>r.bytes<=34));
@@ -327,8 +341,17 @@ try{
   assert(bytes<=2048);
   const diag=await readFile(join(data,'diagnostics.log'),'utf8');
   assert.equal(diag.match(/nudge session=/g)?.length,expected.length);
-  assert.match(diag,/step=16 .*budget=time-only live=8 bytes=1056 retired=0 acp=0/);
-  if(renewal!=='flat')assert.match(diag,/step=22 .*budget=regular .* retired=0 acp=1/);
+  if(readingStage){
+   assert.match(diag,/step=24 .*budget=time-only live=8 bytes=1020 retired=0 acp=0/);
+   assert.deepEqual(sent.filter(r=>r.refresh).map(r=>[r.n,r.bytes]),[[15,33],[18,33],[21,33],[24,33],[27,33]]);
+   assert.deepEqual(sent.filter(r=>r.scoped).map(r=>[r.n,r.bytes]),[[30,18]]);
+   assert.match(diag,/step=30 .*live=10 bytes=1071 retired=0 acp=1 scope=reading/);
+  }else if(recovery){
+   assert.match(diag,/step=15 .*budget=time-only live=8 bytes=1020 retired=0 acp=0/);
+   assert.deepEqual(sent.filter(r=>r.focus).map(r=>[r.n,r.bytes]),[[18,18]]);
+   assert.match(diag,/step=18 .*live=9 bytes=1038 retired=0 acp=1 focus=finding/);
+  }else assert.match(diag,/step=16 .*budget=time-only live=8 bytes=1020 retired=0 acp=0/);
+  if(!readingStage&&renewal!=='flat')assert.match(diag,/step=22 .*budget=regular .* retired=0 acp=1/);
   assert.deepEqual(errors,[]);
   result={renewal,messagesApi,steps:expected,bytes,errors};console.log('RESULT '+JSON.stringify(result));
  }else if(timelineTest||quietTest){

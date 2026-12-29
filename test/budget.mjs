@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ReminderBudget } from '../core/budget.js'
 import { createProgressMiddleware } from '../core/progress.js'
-import { success, overlap } from './fixtures/fold-receipts.mjs'
+import { anchor, exclusion, overlap, protectedLine, success, truncated } from './fixtures/fold-receipts.mjs'
+import { firstVisibleAt, hasReportedText } from '../core/narration.js'
+import { foldReceipt, protectedReceipt } from '../core/receipts.js'
 
 const text = text => ({ type: 'text', text })
 const SHORT_HINTS = { zh: '（过程提醒）只报新证据', en: '(process reminder) New facts only.' }
@@ -62,6 +64,35 @@ function recovered(bytes = 480) {
   assert.equal(b.bytes, 0)
   return b
 }
+
+test('grouping cannot move the clock, earn a slot on removal or use reserved headroom', () => {
+  for (const mode of ['normal', 'full-count', 'full-text']) {
+    const b = new ReminderBudget(1)
+    assert(!b.reserve('group', 0, false, 'group'))
+    assert(b.reserve('pause', 1, false, 'pause'))
+    commit(b, 1)
+    b.observe(checkpoint([1]))
+    b.observe(end(), surface(13))
+    assert(b.reserve(mode === 'full-text' ? 'x'.repeat(1024) : 'cue', 2, true))
+    commit(b, 15)
+    if (mode === 'full-count') for (let i = 1; i < 32; i++) {
+      assert(b.reserve('cue', 2, true))
+      commit(b, 15 + i)
+    }
+    const before = [b.slots, b.issued, b.lastAt]
+    assert.equal(b.reserve('group', 3, false, 'group'), mode === 'normal')
+    assert.deepEqual([b.slots, b.issued, b.lastAt], before)
+    if (mode === 'normal') {
+      commit(b, 16)
+      assert.deepEqual([b.live, b.bytes], [2, 8])
+      b.observe(checkpoint([16], { seq: 17 }))
+      b.observe({ ...end(), seq: 18 }, surface(17, 15))
+      assert.deepEqual([b.live, b.bytes], [1, 3])
+      assert.deepEqual([b.slots, b.issued, b.lastAt], before)
+      assert(!b.canGroup)
+    }
+  }
+})
 
 test('upgrade a committed short cue only after a new result and actual space recovery', () => {
   const long = 'x'.repeat(153)
@@ -299,6 +330,166 @@ test('visible ACP receipts need matching input shrink, with cache reads and writ
     b.observe(assistant(1, '', 8_000))
     b.observe(mid)
     assert.equal(b.slots, 0)
+  }
+})
+
+function compressStep(step, name = 'run_code', input = 8000) {
+  const event = assistant(step, '', input)
+  event.data.message.content = [{ type: 'tool-call', name, id: 'root' }]
+  return event
+}
+const protectedPtc = (line = protectedLine, attrs = {}) => ptc(line, { rootCallId: 'root', ...attrs })
+
+const observedRead = seq => result(seq, { data: { turn: 1, message: {
+  toolCallId: 'root', isError: false, content: [text('example')],
+} } })
+
+test('a local observation and an ordinary refresh fit exactly the same remaining budget', () => {
+  for (const lang of ['zh', 'en']) {
+    const full = Buffer.byteLength(SHORT_HINTS[lang])
+    for (const room of [17, 18, full - 1, full, full + 1]) {
+      const reserve = reading => {
+        const b = new ReminderBudget(1)
+        assert(b.reserve('x'.repeat(2048 - room), 0))
+        commit(b, 1)
+        b.observe(compressStep(1, 'read'))
+        b.observe(observedRead(11), undefined, 11)
+        const hint = b.reserveHint(lang, '', 12, [], reading)
+        const cost = hint ? Buffer.byteLength(hint) : 0
+        assert.equal(cost, room < 18 ? 0 : room < full ? 18 : full)
+        assert.equal(b.bytes, 2048 - room + cost)
+        if (hint) assert.equal(hint.startsWith(lang === 'zh' ? '先报' : 'Report '), reading)
+        return [b.issued, b.slots, b.live, b.bytes, b.lastAt, b.full]
+      }
+      assert.deepEqual(reserve(true), reserve(false))
+    }
+  }
+})
+
+test('a checkpoint that retires a cue before the next reply prevents a false miss', () => {
+  const b = new ReminderBudget(1)
+  const short = seq => {
+    const instruction = b.reserveHint('zh', 'x'.repeat(153), seq)
+    commit(b, seq)
+    return instruction
+  }
+  short(1)
+  b.observe(compressStep(1, 'read'))
+  short(12)
+  b.observe(checkpoint([12]))
+  b.observe(end(), surface(1, 13))
+  b.observe(compressStep(2, 'read'))
+  b.observe(observedRead(21), undefined, 21)
+  assert.equal(short(22), SHORT_HINTS.zh)
+  b.observe(compressStep(3, 'read'))
+  b.observe(observedRead(31), undefined, 31)
+  assert.equal(short(32), '先报具体发现')
+})
+
+test('an upgrade must pay the difference from the actual focused text with returned bytes', () => {
+  const long = 'x'.repeat(153)
+  for (const credit of [120, 134, 135]) {
+    const b = recovered(credit)
+    for (const [seq, step] of [[15, 2], [21, 3]]) {
+      b.reserveHint('zh', long, seq)
+      commit(b, seq)
+      b.observe(compressStep(step, 'read'))
+    }
+    b.observe(observedRead(31), undefined, 31)
+    const hint = b.reserveHint('zh', long, 32)
+    assert.equal(hint, credit >= 135 ? long : '先报具体发现')
+  }
+})
+
+test('protected ACP stays visible, never counts as a report, and admits only the documented clauses', () => {
+  for (const suffix of ['', anchor, truncated, anchor + truncated]) {
+    const line = success.replace('saved.', 'saved.' + exclusion + suffix)
+    for (const version of [line, line.split('] folded at')[0]]) {
+      assert(!foldReceipt(version))
+      assert(protectedReceipt(version))
+      assert(!hasReportedText({ content: [text(version)] }))
+      assert(hasReportedText({ content: [text(version + '\n已核实一处变更。')] }))
+      const delta = (time, text) => ({ type: 'chunk', time, chunk: { type: 'text-delta', text } })
+      const chunks = [delta(100, version.slice(0, 1)), delta(120, version.slice(1))]
+      assert.equal(firstVisibleAt(chunks), undefined)
+      assert.equal(firstVisibleAt([...chunks, delta(140, '\n'), delta(160, '新进度')]), 160)
+    }
+  }
+  for (const line of [
+    protectedLine.replace('~870', '~0'), protectedLine.replace('~870', '~9007199254740992'),
+    protectedLine.replace('m00001', 'm00080'), protectedLine.replace('1 block', '0 block'),
+    protectedLine.replace('1 protected', '2 protected'), protectedLine.replace('#3953', '#9999'),
+    protectedLine.replace('SYNTHETIC', 'x'.repeat(41)), protectedLine.replace('SYNTHETIC', 'x\ny'),
+    protectedLine.replace('saved.', 'saved. Partial failure.'), protectedLine.replace('] folded', ' Failed.] folded'),
+    protectedLine + ' user text', '> ' + protectedLine, protectedLine + 'x'.repeat(4096),
+  ]) {
+    assert(!protectedReceipt(line))
+    assert(hasReportedText({ content: [text(line)] }))
+    const b = used()
+    b.observe(compressStep(2))
+    b.observe(protectedPtc(line))
+    b.observe(assistant(3, '', 1000))
+    assert.equal(b.slots, 0)
+  }
+})
+
+test('a matched protected tool receipt waits for the next comparable input and never refunds bytes', () => {
+  for (const name of ['run_code', 'compress']) {
+    const b = used()
+    const bytes = b.bytes
+    const compress = (step, input) => {
+      b.observe(compressStep(step, name, input))
+      if (name === 'run_code') {
+        b.observe({ ...protectedPtc(), seq: step * 10 + 2 })
+      } else {
+        b.observe({ type: 'tool/call', seq: step * 10 + 1, data: { turn: 1, step, name, callId: 'root' } })
+        b.observe({ type: 'tool/result', surfaceOp: 'append', seq: step * 10 + 2,
+          data: { turn: 1, step, message: { toolCallId: 'root', isError: false,
+            content: [text(toolLine(protectedLine).split(' folded at')[0] + '\nother metadata')] } } })
+      }
+    }
+    compress(2, 8000)
+    assert.equal(b.slots, 0)
+    b.observe(assistant(3, '', 7782)) // 218 is the first integer drop >= 870/4.
+    assert.deepEqual([b.slots, b.live, b.bytes], [8, 8, bytes])
+    assert(b.reserve(SHORT_HINTS.zh, 40))
+    compress(4, 7000)
+    b.observe(assistant(5, '', 5000))
+    b.observe(ptc(success)) // same ranges, plain receipt
+    assert.deepEqual([b.slots, b.live, b.bytes], [7, 9, bytes + 33])
+    assert.doesNotMatch(b.diagnostics(), /SYNTHETIC/)
+  }
+})
+
+test('unpaired, ambiguous, late or unsuccessful exclusions cannot change scheduling', () => {
+  const after = assistant(3, '', 5000)
+  const switched = patch => assistant(3, '', 5000, { message: { ...after.data.message,
+    source: { ...after.data.message.source, ...patch } } })
+  for (const [mode, initial, events, next = after] of [
+    ['unknown root', compressStep(2), [protectedPtc(protectedLine, { rootCallId: 'other' })]],
+    ['wrong operation', compressStep(2, 'read'), [protectedPtc()]],
+    ['wrong step', compressStep(2), [protectedPtc(protectedLine, { step: 1 })]],
+    ['missing close', compressStep(2), [protectedPtc(protectedLine.split('] folded at')[0])]],
+    ['foreign turn', compressStep(2), [protectedPtc(protectedLine, { turn: 2 })]],
+    ['failed dispatch', compressStep(2), [protectedPtc(protectedLine, { isError: true })]],
+    ['double candidate', compressStep(2), [protectedPtc(), { ...protectedPtc(), seq: 23 }]],
+    ['receipt before call', compressStep(2), [{ ...protectedPtc(), seq: 19 }]],
+    ['late receipt', compressStep(2), [{ ...protectedPtc(), seq: 31 }]],
+    ['user steering', compressStep(2), [protectedPtc(), { type: 'user/message', seq: 23, data: { source: { kind: 'user' } } }]],
+    ['another compactor', compressStep(2), [protectedPtc(), { type: 'compaction/start', seq: 23, data: { turn: 1 } }]],
+    ['no usage', compressStep(2), [protectedPtc()], assistant(3, '', 0, { usage: undefined })],
+    ['insufficient drop', compressStep(2), [protectedPtc()], assistant(3, '', 7783)],
+    ['cache hit', compressStep(2), [protectedPtc()], assistant(3, '', 1,
+      { usage: { inputTokens: 100, cacheReadTokens: 6000, cacheWriteTokens: 1900 } })],
+    ['provider', compressStep(2), [protectedPtc()], switched({ provider: 'other' })],
+    ['model', compressStep(2), [protectedPtc()], switched({ model: 'other' })],
+    ['interrupted', compressStep(2), [protectedPtc()], assistant(3, '', 5000, { interrupted: true })],
+    ['gap', compressStep(2), [protectedPtc()], assistant(4, '', 4000)],
+    ['visible only', compressStep(2), [], assistant(3, protectedLine, 5000)],
+  ]) {
+    const b = used()
+    for (const e of [initial, ...events, next, assistant(4, '', 1000)]) b.observe(e)
+    assert.equal(b.slots, 0, mode)
   }
 })
 

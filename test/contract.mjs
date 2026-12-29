@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { installReceiptView } from '../client/receipts.js'
 import { foldReceipt } from '../core/receipts.js'
-import { success, overlap } from './fixtures/fold-receipts.mjs'
+import { success, overlap, protectedLine } from './fixtures/fold-receipts.mjs'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const client = new URL('../client.js', import.meta.url)
@@ -52,6 +52,7 @@ test('the installed client compacts only plain intermediate ACP notices and rest
     row('success', success),
     row('multiple', success + '\n' + success.split('] folded at')[0]),
     row('warning', overlap),
+    row('protected', protectedLine),
     row('unknown', overlap.replace('disjoint.', 'disjoint. Partial failure.')),
     row('failure', '❌ [ACP] Compression failed.'),
     row('user', success, '', 'user'),
@@ -86,7 +87,7 @@ test('the installed client compacts only plain intermediate ACP notices and rest
   await page.addScriptTag({ content: readFileSync(client, 'utf8') })
   const visible = selector => page.locator(selector).isVisible()
   for (const id of ['success', 'multiple', 'warning', 'all', 'grouped']) assert.equal(await visible('#' + id + ' p'), false, id)
-  for (const id of ['user', 'tool', 'thinking', 'inline', 'mixed', 'unknown', 'failure', 'final']) {
+  for (const id of ['user', 'tool', 'thinking', 'inline', 'mixed', 'unknown', 'failure', 'protected', 'final']) {
     assert.equal(await visible('#' + id + ' p'), true, id)
   }
   assert.equal(await page.locator('#separate').innerText(), '已定位配置冲突。')

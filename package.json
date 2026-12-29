@@ -1,6 +1,6 @@
 {
   "name": "dsh-stage-prose",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "type": "module",
   "description": "阶段输出 · 长任务中汇报进度，完成后自动折叠。Codex-style progress updates in DeepSeek Harness chat, folded on completion.",
   "engines": {
@@ -75,7 +75,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node test/smoke.mjs && node --test test/progress.mjs test/budget.mjs test/build.mjs test/config.mjs test/contract.mjs test/settings-api.mjs test/detail.mjs",
+    "test": "node test/smoke.mjs && node --test test/progress.mjs test/budget.mjs test/recovery.mjs test/build.mjs test/config.mjs test/contract.mjs test/settings-api.mjs test/detail.mjs",
     "test:settings-web": "node test/settings-web.mjs",
     "test:detail-web": "node test/detail-web.mjs",
     "prepack": "node scripts/build.mjs --check"

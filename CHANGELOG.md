@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.7
+
+### Highlights
+
+- **Share findings before the work is done.** After a stretch of reading files, Stage Prose prompts the model to mention a finding or blocker and keep working without waiting for a reply.
+- **Follow up when reminders go unanswered.** With fresh tool results, the next cue can ask about a specific edit or check. On longer tasks, a follow-up can arrive earlier when the cooldown and budget allow.
+- **Distinguish handoffs from verification.** When several agents work together, the lead is prompted to credit the agent that ran a check and wait for its own results before claiming independent verification.
+- **Reduce repeated details and running tallies.** Built-in guidance encourages grouping related updates and reporting a newly checked fact when a tool has not supplied a total.
+- **Keep reminders available after compression.** Stage Prose recognizes more confirmed compression outcomes from `billion-context`. It only reclaims space when DSH confirms removal of the corresponding reminders. The text limit stays the same, with no extra model calls.
+- **Keep your preferences.** Existing timing and custom text carry over. Fresh installs still default to six silent steps, a 60-second cooldown and a 90-second fallback.
+
+### 升级说明
+
+- **查到关键线索，就可以先说。** 连续读取文件时，插件会提醒模型先说刚确认的发现或遇到的阻碍，不必等整个阶段结束。说完继续做，不用你回复“继续”。
+- **长时间没动静时，提醒更具体。** 如果连续两次提醒都没等到正文，工具又有了新结果，插件会结合刚才的操作，提醒模型说清改了什么、验证了什么。符合条件时，下一次提醒会适当提前。
+- **多智能体协作时，说清谁验证了什么。** 子智能体交付了结果，主会话会被提醒区分子任务自测和自己的复验，等复验结果回来再说“我已验证”。
+- **相近的进展尽量合起来说。** 提醒模型少重复讲过的计划、数字和例子。工具没给出总数时，优先说刚核实的那一项，避免逐批推算累计值。
+- **改进压缩后的提醒恢复。** 更准确地识别 `billion-context` 的压缩结果。只有 DSH 确认旧提醒已移出上下文，才会退回对应额度。提醒文字上限不变，不额外调用模型。
+- **升级保留原设置。** 原来设为 3 步，升级后仍是 3 步，自定义文案也会保留。新安装默认连续静默 6 步、汇报后冷却 60 秒、时间兜底 90 秒。
+
 ## 1.0.6
 
 ### Highlights

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { foldReceipt } from './receipts.js'
+import { foldReceipt, protectedReceipt } from './receipts.js'
 import { DSH_DEFAULT_STEPS, PROGRESS_DEFAULTS } from './progress.js'
 
 export const DEFAULTS = {
@@ -11,7 +11,7 @@ export const DEFAULTS = {
   ...PROGRESS_DEFAULTS,
   everySteps: DSH_DEFAULT_STEPS,
   debugLog: false,
-  tailReminder: '汇报提醒：历史提醒已经失效。没有新提醒就直接调用工具。任务完成时按原要求完整答复。',
+  tailReminder: '汇报提醒：旧提醒失效。平时用工具，新提醒先报新发现，不推算总数。完成正常答复。',
 }
 
 export function isSubagent(session) {
@@ -43,7 +43,7 @@ function firstProse(parts) {
     }
     for (const [i, fragment] of part.text.split('\n').entries()) {
       if (i) {
-        if (start && !foldReceipt(line.trim())) return start
+        if (start && !foldReceipt(line.trim()) && !protectedReceipt(line.trim())) return start
         start = undefined
         line = ''
       }
@@ -52,7 +52,7 @@ function firstProse(parts) {
       line += fragment
     }
   }
-  if (start && !foldReceipt(line.trim())) return start
+  if (start && !foldReceipt(line.trim()) && !protectedReceipt(line.trim())) return start
 }
 
 /** Only assistant prose can reset the silent interval or arm the quiet hint. */

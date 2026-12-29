@@ -129,7 +129,7 @@ export function apply(ctx) {
         : []
       const hasVisibleText = hasReportedText(message)
       const visibleAt = hasVisibleText && tools.length ? firstVisibleAt(event.data.stream) : undefined
-      progress.endStep(id, { hasVisibleText, tools, visibleAt })
+      progress.endStep(id, { hasVisibleText, tools, visibleAt, interrupted: event.data?.interrupted })
     } else if (event.type === 'tool/call') {
       progress.toolCall(id, event.data?.name)
     } else if (event.type === 'tool/ptc-dispatch' && event.data?.isError === false) {
@@ -159,7 +159,8 @@ export function apply(ctx) {
     // The host commits them after this hook and records any turn-wide opt-out.
     if (decision.messages.some(message => message?.source?.kind === 'user')) return decision
     const current = readSettings()
-    const reminder = progress.beforeStep(id, current, () => !current.coordinateTimeline || !timelineAvailable(ctx, agent))
+    const reminder = progress.beforeStep(id, current,
+      () => !current.coordinateTimeline || !timelineAvailable(ctx, agent), decision.messages)
     if (!reminder) return decision
     const message = reminderMessage(reminder.instruction)
     progress.bindReminder(id, message.id)

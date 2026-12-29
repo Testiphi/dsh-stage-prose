@@ -33,7 +33,7 @@
 **桌面端（应用自带 CLI）。** 先启动一次 DeepSeek Harness Desktop 以初始化 profile，再从应用菜单彻底退出。使用应用自带的 CLI：可以通过应用菜单的「管理 dsh 命令…」注册后打开新终端，也可以直接调用安装目录中的 `resources/runtime/cli/bin/dsh`（Windows 为 `dsh.cmd`）。通过 npm 安装的 DSH CLI 无法管理桌面 profile。
 
 ```sh
-dsh plugin --profile desktop add dsh-stage-prose@1.0.6 --save-exact
+dsh plugin --profile desktop add dsh-stage-prose@1.0.7 --save-exact
 ```
 
 安装后重新打开桌面应用。
@@ -41,15 +41,15 @@ dsh plugin --profile desktop add dsh-stage-prose@1.0.6 --save-exact
 **Web 端（Web CLI）。** 使用 Web CLI 将插件装到 Web profile，安装后重启 Web 宿主。
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@1.0.6 --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.7 --save-exact
 ```
 
-以上命令固定安装 1.0.6。使用 `@latest` 时，安装器的发布等待策略和元数据缓存可能使其暂时选到较早的版本。
+以上命令固定安装 1.0.7。使用 `@latest` 时，安装器的发布等待策略和元数据缓存可能使其暂时选到较早的版本。
 
-**本地安装包（tarball）。** 在 v1.0.6 源码目录中运行 `npm pack` 生成 `dsh-stage-prose-1.0.6.tgz`。请将命令中的路径替换为 tarball 的绝对路径（Windows 路径可写成 `E:/Downloads/dsh-stage-prose-1.0.6.tgz`）。桌面端同样需先彻底退出应用，并使用应用自带的 CLI 执行：
+**本地安装包（tarball）。** 在 v1.0.7 源码目录中运行 `npm pack` 生成 `dsh-stage-prose-1.0.7.tgz`。请将命令中的路径替换为 tarball 的绝对路径（Windows 路径可写成 `E:/Downloads/dsh-stage-prose-1.0.7.tgz`）。桌面端同样需先彻底退出应用，并使用应用自带的 CLI 执行：
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.6.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.7.tgz" --save-exact
 ```
 
 安装后重新打开桌面应用，并把 tarball 保存在固定路径，供 profile 按已保存的依赖重新安装时使用。Web 端使用 Web CLI，将命令中的 `--profile desktop` 换为 `--profile web`，安装后重启 Web 宿主。
@@ -108,6 +108,6 @@ node scripts/import-legacy.mjs "/absolute/path/to/old/plugin-directory"
 
 脚本会打印 `plugin-data/dsh-stage-prose/` 下的目标路径，并只复制缺失的文件。迁移未标注版本的设置前，会在同一目录保存 `settings.json.v0.<id>.bak`。
 
-检查导入结果后，桌面端用应用自带的 CLI 运行 `dsh plugin --profile desktop remove @local/dsh-stage-prose` 移除旧包，Web 端用 Web CLI 将 `--profile desktop` 换为 `--profile web`。随后将 1.0.6 安装到同一个 profile，再重新打开桌面应用或重启 Web 宿主。
+检查导入结果后，桌面端用应用自带的 CLI 运行 `dsh plugin --profile desktop remove @local/dsh-stage-prose` 移除旧包，Web 端用 Web CLI 将 `--profile desktop` 换为 `--profile web`。随后将 1.0.7 安装到同一个 profile，再重新打开桌面应用或重启 Web 宿主。
 
 如需卸载，桌面端使用应用自带的 CLI 运行 `dsh plugin --profile desktop remove dsh-stage-prose`（Web 端使用 Web CLI 并指定 `--profile web`），再重新打开应用或重启宿主。卸载会保留 `plugin-data/dsh-stage-prose/` 下的用户文件，供重装时使用。

@@ -1,5 +1,12 @@
 {
-  "pluginRelease": "1.0.6",
+  "pluginRelease": "1.0.7",
+  "stageProse107": {
+    "package": "1.0.7",
+    "scope": "Isolated DSH 0.3.0-rc.1 and 0.3.0-rc.2. Local installation, upgrades and rollback, bilingual details, settings, progress recovery, folding and compression receipts.",
+    "modelTrial": "The official API trial used 1.0.7-dev.4 with three silent steps. Its runtime is unchanged in 1.0.7. This run included one missed request and no consecutive misses.",
+    "limitations": "Replay checks reminder timing, not whether the model will respond. Closely spaced updates can still occur during rapid reads. The 2,048-byte limit covers retained dynamic reminder text in the current turn.",
+    "details": ["compat/dsh-107-validation.md", "compat/dsh-107-live4.md", "compat/dsh-107-delta.md", "compat/dsh-107-recovery.md"]
+  },
   "stageProse106": {
     "package": "1.0.6",
     "scope": "Isolated installation, bilingual Discover and Installed views, ACP display and reminder scheduling on DSH 0.3.0-rc.1 and 0.3.0-rc.2. The local Discover fixture does not predict when a public index will refresh.",
