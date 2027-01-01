@@ -8,11 +8,24 @@ import { pathToFileURL } from 'node:url'
 
 const read = file => readFileSync(file, 'utf8')
 const fixture = file => read(new URL(file, import.meta.url))
-// Both numeric tables are deliberately unquoted. Fail on any format drift.
-function trace(run, name) {
-  const csv = fixture('../../compat/dsh-107-' + run + '-' + name + '.csv').trim()
-  assert(!csv.includes('"'))
-  const [columns, ...rows] = csv.split(/\r?\n/).map(row => row.split(','))
+// Public updates may contain commas and escaped quotes. The fixture
+// format still requires one complete record per line.
+function updateFields(row) {
+  if (!row.includes('"')) return row.split(',')
+  const field = /(?:"((?:[^"]|"")*)"|([^",]*))(,|$)/y
+  const result = []
+  for (;;) {
+    const part = field.exec(row)
+    assert(part, 'Malformed update record')
+    result.push(part[2] ?? part[1].replaceAll('""', '"'))
+    if (!part[3]) return result
+  }
+}
+
+export function trace(run, name, series = 107) {
+  const csv = fixture('../../compat/dsh-' + series + '-' + run + '-' + name + '.csv').trim()
+  if (name !== 'updates' && name !== 'rows') assert(!csv.includes('"'))
+  const [columns, ...rows] = csv.split(/\r?\n/).map(updateFields)
   return rows.map(row => {
     assert.equal(row.length, columns.length)
     return Object.fromEntries(columns.map((k, i) => [k, row[i]]))
@@ -25,9 +38,9 @@ const text = text => ({ type: 'text', text })
 export const settings = { schemaVersion: 2, cooldownSeconds: 60, fallbackSeconds: 90 }
 export const actual = s => +s.textChars > 0
 
-export function loadRun(run) {
-  const timing = trace(run, 'timing')
-  const usage = trace(run, 'usage').filter(e => e.role === 'lead')
+export function loadRun(run, series) {
+  const timing = trace(run, 'timing', series)
+  const usage = trace(run, 'usage', series).filter(e => e.role === 'lead')
   const recorded = timing.filter(s => s.cue)
   assert.equal(usage.length, timing.length)
   return { timing, usage, recorded }
@@ -61,7 +74,7 @@ export async function replayHooks(fixtureRun, dir, everySteps, speak, options = 
     assert.equal(read(join(data, 'guidance.md')), stock)
     const statics = sections.map(s => Buffer.byteLength(normalized(s.text())))
     options.onSections?.(...sections.map(s => normalized(s.text())))
-    const attribution = sections[0].text().includes('亲自复验须等该项结果返回再报')
+    const attribution = /亲自复验须等该项结果(?:返回)?再报/.test(sections[0].text())
     async function drive(visibleAt, start = 0) {
       let seq = 0, phase = +timing[start].phase
       const rows = []
@@ -88,6 +101,11 @@ export async function replayHooks(fixtureRun, dir, everySteps, speak, options = 
         now = +s.startMs
         const messages = []
         if (n === 1) messages.push({ role: 'user', source: { kind: 'user' }, content: [text('核对运单。')] })
+        const extra = options.added?.get(n)
+        // DSH may drain several queued instructions into one pre-step.
+        if (extra) for (const line of Array.isArray(extra) ? extra : [extra]) {
+          messages.push({ role: 'user', source: { kind: 'user' }, content: [text(line)] })
+        }
         if (fixtureRun.snapshots?.has(n)) messages.push({ role: 'user', content: [text('fixture')],
           source: { kind: 'runtime-context', form: 'snapshot' } })
         if (handoffs.has(n)) messages.push({ role: 'user', content: [text('fixture')],
@@ -105,7 +123,7 @@ export async function replayHooks(fixtureRun, dir, everySteps, speak, options = 
           const value = m.content[0].text
           assert(!value.includes('PRIVATE'))
           options.onCue?.(n, value)
-          const group = value === '先核实再汇总' || value === '合并注明来源' || value === '不必逐项报进展'
+          const group = value === '先核实再汇总' || value === '合并注明来源' || value === '不必逐项报进展' || value === '同类批次合并报'
           const attributed = /自测注明来源|合并注明来源|先报交付情况/.test(value)
           cue = { n, group, attributed, bytes: Buffer.byteLength(value), live: retained.size + 1,
             scoped: value === '先报本段发现' || value === '先报单项发现', pause: value.startsWith('本次提醒已结束') }
@@ -128,6 +146,14 @@ export async function replayHooks(fixtureRun, dir, everySteps, speak, options = 
           stream: visible ? [{ type: 'chunk', chunk: { type: 'text-delta', text: prose.slice(0, 1) },
             time: origin + (+s.publicMs || now) }] : [],
         })
+        // The cost guard can end a recording after a call, before its result.
+        if (s.endMs === '') {
+          assert.equal(i, timing.length - 1)
+          assert.equal(calls.length, 1)
+          assert(!s.foldEndMs && !+s.failedFold)
+          send('tool/call', { ...where, name: calls[0].name, callId: calls[0].id })
+          break
+        }
         // Use the end of the step as the receipt time. All results were
         // appended and nonempty, including the explicitly marked failures.
         for (const [j, { name, id }] of calls.entries()) {

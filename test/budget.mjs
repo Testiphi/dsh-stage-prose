@@ -7,7 +7,7 @@ import { firstVisibleAt, hasReportedText } from '../core/narration.js'
 import { foldReceipt, protectedReceipt } from '../core/receipts.js'
 
 const text = text => ({ type: 'text', text })
-const SHORT_HINTS = { zh: '（过程提醒）只报新证据', en: '(process reminder) New facts only.' }
+const SHORT_HINTS = { zh: '先说在做什么、做到哪了', en: 'Sum up the task and progress made.' }
 const toolLine = line => line.replace('📦 [ACP] ', '[')
 const ptc = (line = success, extra = {}) => ({
   type: 'tool/ptc-dispatch', seq: 22,
@@ -53,6 +53,188 @@ function commit(budget, seq) {
 const result = (seq, extra = {}) => ({
   type: 'tool/result', seq, surfaceOp: 'append',
   data: { turn: 1, message: { toolCallId: 'a', content: [text('new result')] } }, ...extra,
+})
+
+test('a pacing note is charged once and a second requires proven removal of the first', () => {
+  const b = new ReminderBudget(1)
+  const note = 'x'.repeat(62)
+  const ask = () => b.reserve(note, 40_000, false, 'pace')
+  const balance = () => [b.slots, b.issued, b.lastAt, b.live, b.bytes]
+  assert(!b.reserve(note, 40_000, true, 'pace'))
+  assert(ask())
+  commit(b, 1)
+  assert(b.pacing && b.trackPace)
+  assert.deepEqual(balance(), [8, 0, null, 1, 62])
+  assert(!ask())
+  assert(b.reserve('regular', 90_000, true))
+  commit(b, 2)
+  for (const [seqs, err, nodes] of [
+    [[1], { error: 'cancelled' }, [13, 2]], [[1], {}, [13, 1, 2]],
+    [[1], {}, [2]], [[], {}, [13, 2]], [[1], { compactionId: 'other' }, [13, 2]],
+  ]) {
+    b.observe(checkpoint(seqs))
+    b.observe(end(err), surface(...nodes))
+    assert(b.pacing && !ask())
+    assert.deepEqual(balance(), [7, 1, 90_000, 2, 69])
+  }
+  b.observe(checkpoint([1]))
+  b.observe(end(), surface(13, 2))
+  assert(!b.pacing && b.trackPace)
+  assert.deepEqual(balance(), [7, 1, 90_000, 1, 7])
+  assert(ask())
+  commit(b, 15)
+  assert(b.pacing && !b.trackPace && !b.canGroup)
+  assert.deepEqual(balance(), [7, 1, 90_000, 2, 69])
+  b.observe(checkpoint([15], { seq: 16 }))
+  b.observe({ ...end(), seq: 17 }, surface(16, 2))
+  assert.deepEqual(balance(), [7, 1, 90_000, 1, 7])
+  assert(!b.pacing && !ask())
+})
+
+test('pacing shares optional room and never earns a slot from ACP or past the eighth regular cue', () => {
+  const note = b => b.reserve('x'.repeat(62), 5_000, false, 'pace')
+  const full = used()
+  assert(!note(full))
+  full.observe(checkpoint([1]))
+  full.observe(end(), surface(13))
+  assert.equal(full.slots, 1)
+  assert(!note(full))
+  for (const bytes of [962, 963]) {
+    const b = new ReminderBudget(1)
+    assert(b.reserve('x'.repeat(bytes), 1, true))
+    commit(b, 1)
+    assert.equal(note(b), bytes === 962)
+  }
+  const b = new ReminderBudget(1)
+  assert(b.reserve('first', 0, false, 'opening'))
+  commit(b, 1)
+  assert(note(b))
+  commit(b, 2)
+  b.observe(assistant(1, '', 52_000))
+  b.observe(assistant(2, success, 1_500))
+  assert(b.pacing && !b.trackPace && !note(b))
+  assert.deepEqual([b.slots, b.live, b.bytes, b.issued], [8, 2, 67, 0])
+  b.observe(checkpoint([1, 2]))
+  b.observe(end(), surface(13))
+  assert(!note(b))
+})
+
+test('a removed pace note only realigns refresh wording after actual count saturation', () => {
+  function setup(count) {
+    const b = new ReminderBudget(1)
+    assert(b.reserve('timing', 0, false, 'pace'))
+    commit(b, 1)
+    for (let i = 1; i <= count; i++) {
+      assert(b.reserve('x'.repeat(18), i, true))
+      commit(b, i + 1)
+    }
+    return b
+  }
+  for (const count of [62, 63]) {
+    const b = setup(count)
+    const short = () => Buffer.byteLength(b.shortHint('zh'))
+    assert.equal(b.full, count === 63)
+    assert.equal(short(), 18)
+    const checkpointAt = seq => b.observe(checkpoint([1], { seq, sourceEventSeqs: [1] }))
+    checkpointAt(65)
+    b.observe({ ...end({ error: 'cancelled' }), seq: 66 }, surface(65))
+    assert.equal(short(), 18)
+    checkpointAt(67)
+    b.observe({ ...end(), seq: 68 }, surface(67, 1))
+    assert.equal(short(), 18)
+    checkpointAt(69)
+    b.observe({ ...end(), seq: 70 }, surface(69))
+    assert.deepEqual([b.live, b.bytes, b.issued, b.slots, b.lastAt], [count, 18 * count, count, 0, count])
+    assert.equal(short(), count === 63 ? 33 : 18)
+    if (count === 63) {
+      // Retire normal messages before checking another complete cycle.
+      b.observe(checkpoint(Array.from({ length: count }, (_, i) => i + 2), { seq: 71 }))
+      b.observe({ ...end(), seq: 72 }, surface(71))
+      for (let i = 0; i < 8; i++) {
+        assert.equal(short(), i ? 18 : 33)
+        assert(b.reserve(b.shortHint('zh'), 100 + i, true))
+        commit(b, 73 + i)
+      }
+      assert.equal(short(), 33)
+      assert.deepEqual([b.slots, b.issued], [0, count + 8])
+    }
+  }
+})
+
+test('a first finding trades one optional group, never a regular slot, even after a checkpoint', () => {
+  const b = new ReminderBudget(1)
+  const ask = () => b.reserve('先说对象和发现，再继续', 45_000, false, 'opening')
+  const balance = () => [b.slots, b.issued, b.live, b.bytes, b.lastAt]
+  assert(ask())
+  commit(b, 1)
+  assert(!ask())
+  assert.deepEqual(balance(), [8, 0, 1, 33, null])
+  assert.match(b.diagnostics(), /live=1 bytes=33 retired=0/)
+  assert(b.reserve('regular', 90_000, true))
+  commit(b, 2)
+  assert(b.reserve('pause', 90_001, false, 'pause'))
+  commit(b, 3)
+  assert(!b.canGroup)
+  b.observe(checkpoint([1]))
+  b.observe(end({ error: 'cancelled' }), surface(13, 2, 3))
+  assert.deepEqual(balance(), [6, 2, 3, 45, 90_001])
+  b.observe(checkpoint([1]))
+  b.observe(end(), surface(13, 2, 3))
+  assert.deepEqual(balance(), [6, 2, 2, 12, 90_001])
+  assert(!b.canGroup)
+  b.observe(checkpoint([2, 3]))
+  b.observe(end(), surface(13))
+  assert.deepEqual(balance(), [8, 2, 0, 0, 90_001])
+  assert.match(b.diagnostics(), /live=0 bytes=0 retired=3/)
+  assert(!ask())
+  assert(b.canGroup)
+  assert(b.reserve('group', 120_000, false, 'group'))
+  commit(b, 15)
+  assert(b.reserve('work', 180_000, true))
+  commit(b, 16)
+  assert(!b.canGroup)
+  assert(!b.reserve('second', 180_001, false, 'group'))
+})
+
+test('a slow return has two widths in both languages without changing plan or silent cues', () => {
+  for (const [language, full, compact, plan] of [
+    ['zh', '若需工具，同条先报进展', '调工具前先报', '先说对象和发现，再继续'],
+    ['en', 'Pair your update with a tool call.', 'Report, use tools.', 'State the item and what you found.'],
+  ]) {
+    const b = used()
+    const n = b.bytes
+    assert.equal(b.reserveDeadline(language, 90_000, false), full)
+    commit(b, 9)
+    assert.equal(b.reserveDeadline(language, 180_000, false), compact)
+    commit(b, 10)
+    assert.equal(Buffer.byteLength(compact), 18)
+    assert.equal(Buffer.byteLength(full), Buffer.byteLength(SHORT_HINTS[language]))
+    assert.deepEqual([b.live, b.bytes, b.issued, b.slots], [10, n + Buffer.byteLength(full) + 18, 10, 0])
+    assert.equal(used().reserveDeadline(language, 90_000, true), plan)
+    assert.equal(used().reserveHint(language, '', 90_000), SHORT_HINTS[language])
+  }
+})
+
+test('a time-only post-report cue spends text and an envelope but can never refund a regular slot', () => {
+  for (const removed of [false, true]) {
+    const b = new ReminderBudget(1)
+    for (let n = 1; n <= 4; n++) {
+      assert(b.reserve('core', n, true))
+      commit(b, n)
+    }
+    assert.equal(b.reserveDeadline('zh', 90_004, false), '若需工具，同条先报进展')
+    commit(b, 5)
+    assert.deepEqual([b.issued, b.slots, b.live, b.bytes, b.lastAt], [5, 4, 5, 49, 90_004])
+    b.observe(checkpoint([5]))
+    b.observe(end(), removed ? surface(1, 2, 3, 4, 13) : surface(1, 2, 3, 4, 5, 13))
+    assert.deepEqual([b.slots, b.live, b.bytes], removed ? [4, 4, 16] : [4, 5, 49])
+    assert.equal(b.issued, 5)
+  }
+  const b = used()
+  assert(b.reserve('x'.repeat(2048 - b.bytes - 18), 16))
+  assert.equal(Buffer.byteLength(b.reserveDeadline('zh', 90_016, false)), 18)
+  assert.deepEqual([b.bytes, b.slots, b.full], [2048, 0, true])
+  assert.equal(b.reserveDeadline('zh', 180_016, false), undefined)
 })
 
 function recovered(bytes = 480) {
@@ -131,6 +313,60 @@ test('upgrade a committed short cue only after a new result and actual space rec
     else if (reason !== 'no-result') b.observe(r)
     if (reason === 'report') b.reported()
     assert.equal(b.reserveHint('zh', long, 20), SHORT_HINTS.zh, reason)
+  }
+})
+
+test('only a committed long-series hint uses the correction, even across native removal', () => {
+  for (const language of ['zh', 'en']) {
+    const b = new ReminderBudget(1)
+    const cue = n => b.reserveHint(language, '', n * 90_000, [], false, false, 'series')
+    const first = b.shortHint(language, 'series'), next = b.shortHint(language, 'observation')
+    for (const value of [first, next]) {
+      assert.equal(Buffer.byteLength(value), Buffer.byteLength(b.shortHint(language, 'return')))
+    }
+    assert.equal(cue(1), first)
+    b.bind('ours')
+    b.observe({ type: 'user/message', seq: 1, surfaceOp: 'append',
+      data: { id: 'unrelated', source: { kind: 'stage-prose-nudge' } } })
+    assert.equal(cue(2), first)
+    commit(b, 2)
+    b.observe(checkpoint([2]))
+    b.observe(end(), surface(13))
+    assert.equal(b.live, 1)
+    b.reported()
+    assert.equal(cue(3), next)
+    const thin = used()
+    // Cue nine refreshes the full hint. Cue ten uses the signal.
+    assert(thin.reserveHint(language, '', 9 * 90_000, []))
+    for (const kind of ['series', 'observation']) {
+      assert.equal(thin.shortHint(language, kind), thin.shortHint(language, 'return'))
+      assert.equal(Buffer.byteLength(thin.shortHint(language, kind)), 18)
+    }
+  }
+})
+
+test('item and overrun wording costs 33 bytes in both languages and reuses the 18-byte return signal', () => {
+  for (const language of ['zh', 'en']) for (const kind of ['item', 'overrun']) {
+    const b = new ReminderBudget(1)
+    const first = b.shortHint(language, kind)
+    assert.equal(Buffer.byteLength(first), 33)
+    if (kind === 'item') assert.match(first, language === 'zh' ? /进展.*别累加/ : /facts.*skip sums/)
+    else assert.match(first, language === 'zh' ? /发现.*逐项等结果/ : /Report.*await each/)
+    for (let n = 1; n <= 64; n++) {
+      const expected = b.shortHint(language, kind)
+      if (Buffer.byteLength(expected) === 18) assert.equal(expected, b.shortHint(language, 'return'))
+      else assert.equal(expected, first)
+      assert.equal(b.reserveHint(language, '', n * 90_000, [], false, false, kind), expected)
+    }
+    assert.equal(b.issued, 64)
+    assert.equal(b.slots, 0)
+    assert.equal(b.full, true)
+    assert(b.bytes <= 2048)
+    assert.equal(b.reserveHint(language, '', 65 * 90_000, [], false, false, kind), undefined)
+    const tight = new ReminderBudget(1)
+    assert(tight.reserve('x'.repeat(2030), 1))
+    assert.equal(Buffer.byteLength(tight.reserveHint(language, '', 90_000, [], false, false, kind)), 18)
+    assert.equal(tight.bytes, 2048)
   }
 })
 
@@ -358,7 +594,7 @@ test('a local observation and an ordinary refresh fit exactly the same remaining
         const cost = hint ? Buffer.byteLength(hint) : 0
         assert.equal(cost, room < 18 ? 0 : room < full ? 18 : full)
         assert.equal(b.bytes, 2048 - room + cost)
-        if (hint) assert.equal(hint.startsWith(lang === 'zh' ? '先报' : 'Report '), reading)
+        if (hint) assert.equal(/^(?:先报(?:一项新|单项)发现|Report (?:one new, local observation|a new fact))/.test(hint), reading)
         return [b.issued, b.slots, b.live, b.bytes, b.lastAt, b.full]
       }
       assert.deepEqual(reserve(true), reserve(false))
@@ -545,7 +781,7 @@ test('reopened slots preserve cooldown, new-work checks, language, and independe
   assert.equal(p.beforeStep('a'), null)
 })
 
-test('factory guidance is required for a bare one-step signal, and changes take effect immediately', () => {
+test('factory guidance is required for a compact one-step instruction, and changes take effect immediately', () => {
   let ms = 0, stock = false
   const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => ms, stockGuidance: () => stock })
   p.startTurn('template', 1)
@@ -558,7 +794,7 @@ test('factory guidance is required for a bare one-step signal, and changes take 
   assert.equal(advance(), null)
   stock = true
   assert.equal(p.beforeStep('template').instruction, SHORT_HINTS.zh)
-  assert.equal(advance().instruction, '（过程提醒）')
+  assert.equal(advance().instruction, '先报当前进展')
   stock = false
   assert.equal(advance(), null)
   p.observeBudget('template', ptc())
@@ -735,4 +971,40 @@ test('irregular tool durations do not bunch late reminders or bypass an actual r
     }
     assert(issued > 30 && issued <= 64 && bytes <= 2048)
   }
+})
+
+test('an in-memory pause cannot spend a slot or refund bytes, even across failed folds', () => {
+  const b = new ReminderBudget(1)
+  const balance = () => [b.slots, b.issued, b.live, b.bytes, b.lastAt]
+  assert(b.reserve('a'.repeat(60), 10, true))
+  commit(b, 1)
+  assert(b.reserve('b'.repeat(33), 20, true))
+  commit(b, 2)
+  const sent = balance()
+  b.closeLocally()
+  assert.deepEqual(balance(), sent)
+  assert(!b.canGroup)
+  b.observe(checkpoint([2]))
+  b.observe(end({ error: 'cancelled' }), surface(13))
+  assert.deepEqual(balance(), sent)
+  b.observe(checkpoint([1, 2]))
+  b.observe(end(), surface(13, 2))
+  assert.deepEqual(balance(), [7, 2, 1, 33, 20])
+  assert(!b.canGroup)
+  b.observe(checkpoint([2]))
+  b.observe(end(), surface(13))
+  assert.deepEqual(balance(), [8, 2, 0, 0, 20])
+  assert(b.canGroup)
+  assert(b.reserve('group', 40, false, 'group'))
+  assert(!b.canGroup)
+  assert.deepEqual(balance(), [8, 2, 1, 5, 20])
+  // A proposed reminder with no matching admission cannot grant permission.
+  const uncommitted = new ReminderBudget(1)
+  assert(uncommitted.reserve('a', 10, true))
+  commit(uncommitted, 1)
+  assert(uncommitted.reserve('b', 20, true))
+  uncommitted.closeLocally()
+  uncommitted.observe(checkpoint([1, 2]))
+  uncommitted.observe(end(), surface(13))
+  assert(!uncommitted.canGroup)
 })

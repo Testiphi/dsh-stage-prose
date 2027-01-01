@@ -1,15 +1,18 @@
 // Offline DSH hook replay. From the repository root:
-// node test/replay-stages.mjs [DEV0_DIR [CANDIDATE_DIR]] [--sweep]
+// node test/replay-stages.mjs [BASELINE_DIR [CANDIDATE_DIR]] [--sweep]
+// Use 1.0.8-dev.2 for the contextual comparison, 1.0.7-dev.0 for the old sweep.
 // Inputs contain timing and event categories, not model text or tool payloads.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { actual, replayHooks, settings, tools } from './fixtures/stage-hooks.mjs'
+import { checkSections, contextualBuild, sameProgress } from './fixtures/replay-policy.mjs'
 import { stageRun } from './fixtures/stage-runs.mjs'
 
 const exhaustive = process.argv.includes('--sweep')
 const [baseline, candidate = '.'] = process.argv.slice(2).filter(arg => arg !== '--sweep')
 const legacy = JSON.parse(readFileSync(resolve(candidate, 'package.json'), 'utf8')).version === '1.0.7-dev.1'
+const contextual = contextualBuild(candidate)
 const run = stageRun('official', '1.0.7-dev.0')
 const { timing, recorded } = run
 assert.equal(timing.length, 74)
@@ -50,7 +53,11 @@ async function replay(dir, everySteps, speak, mode) {
       return tails
     }
   }
-  return replayHooks(run, dir, everySteps, speak, { sweep })
+  const first = mode === 'first' && contextualBuild(dir)
+  const onCue = (n, text) => {
+    if (first && n === 31) assert.equal(text, '先报一项新发现，不累加')
+  }
+  return replayHooks(run, dir, everySteps, speak, { sweep, onCue })
 }
 
 const progress = cue => !!cue && !cue.pause && !cue.group
@@ -74,16 +81,26 @@ for (const everySteps of [3, 6]) for (const [label, speak] of Object.entries(cas
   const after = await replay(candidate, everySteps, speak)
   if (label === 'recorded' && everySteps === 3) {
     const expected = recorded.map(s => [+s.step, s.trigger, +s.level, s.modeAfter, +s.liveCount])
-    assert.deepEqual(after.rows.map(schedule), expected)
+    // This reply follows two confirmed misses. The old pause at 11
+    // survives through request 15, then the same checkpoint removes it.
+    const expectedNow = contextual ? expected.filter(([n]) => n !== 11)
+      .map(([n, trigger, level, mode, live]) => [n, trigger, level, mode, n === 15 ? live - 1 : live]) : expected
+    assert.deepEqual(after.rows.map(schedule), expectedNow)
     const observed = stats(after)
-    assert.deepEqual(observed.scoped, [31, 35, 39])
+    assert.deepEqual(observed.scoped, contextual ? [35, 39] : [31, 35, 39])
+    if (contextual) assert.equal(after.rows.find(r => r.n === 31).bytes, 33)
     assert(observed.bytes <= 1854 && observed.peak <= 804)
     assert(after.statics[0] <= 921 && after.statics[1] <= 299)
-    if (before) assert.deepEqual(before.rows.map(r => [...schedule(r), r.bytes, r.active]),
+    if (before && !contextual) assert.deepEqual(before.rows.map(r => [...schedule(r), r.bytes, r.active]),
       recorded.map((s, i) => [...expected[i], +s.bytes, +s.liveBytes]))
   }
   const accelerated = !legacy && label === 'missedAfterEight' && everySteps === 3
-  if (before) {
+  if (before && contextual) {
+    // Compare dev.3 to dev.2. Older experiments compare dev.1 to dev.0.
+    sameProgress(after.rows, before.rows, label)
+    checkSections(baseline, before.statics)
+    checkSections(candidate, after.statics)
+  } else if (before) {
     const unchanged = rows => rows.filter(r => !accelerated || r.n < 38 || r.n >= 50)
     assert.deepEqual(unchanged(after.rows).map(schedule), unchanged(before.rows).map(schedule), label)
     assert.deepEqual(unchanged(after.rows).map(r => [r.silent, r.focus]), unchanged(before.rows).map(r => [r.silent, r.focus]))
@@ -109,13 +126,18 @@ for (const everySteps of [3, 6]) for (const [label, speak] of Object.entries(cas
         [38, 'recovery', 18], [41, 'steps', 18], [44, 'steps', 18], [47, 'steps', 18],
       ])
       assert.deepEqual(summary.focus, [[38, 'finding']])
-      if (before) assert.deepEqual(stats(before).focus, [[39, 'finding'], [45, 'finding'], [49, 'dispatch']])
+      if (before && !contextual) assert.deepEqual(stats(before).focus, [[39, 'finding'], [45, 'finding'], [49, 'dispatch']])
     } else assert.deepEqual(summary.focus, [[39, 'finding'], [45, 'finding'], [49, 'dispatch']])
   }
   results.push({ everySteps, label, before: before && stats(before), after: summary })
 }
 function compareWindow(rows, before, name) {
   if (!before) return
+  if (contextual) {
+    assert.deepEqual(rows.filter(progress).map(r => r.n), before.filter(progress).map(r => r.n), name)
+    assert(rows.every(r => r.active <= 2048 && r.live <= 64))
+    return
+  }
   if (!legacy) {
     // A recovery can move the following wait. Match every old opportunity
     // in order, never later, with at most one extra compact intervention.
@@ -142,8 +164,11 @@ if (exhaustive) {
     compareWindow(rows, reference?.[i], 'first turn mask ' + i)
     const requests = rows.filter(progress)
     assert.equal(requests[0].n, 31)
-    assert(requests[0].scoped && requests[0].bytes === 18)
-    const scoped = requests.filter(r => r.scoped).length
+    // The 33-byte refresh at 31 is still a single-item cue; onCue
+    // validates the actual wording in all 64 public-reply variants.
+    assert.equal(requests[0].bytes, contextual ? 33 : 18)
+    assert.equal(requests[0].scoped, !contextual)
+    const scoped = requests.filter(r => r.scoped).length + Number(contextual)
     counts[requests.length] = (counts[requests.length] ?? 0) + 1
     scopedCounts[scoped] = (scopedCounts[scoped] ?? 0) + 1
   }

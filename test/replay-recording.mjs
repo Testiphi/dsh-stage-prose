@@ -2,6 +2,7 @@
 // A sanitized timing table carries its own replacement endpoints, tool
 // failures and handoff positions. No actual tool output or API is needed.
 import assert from 'node:assert/strict'
+import { checkSections, contextualBuild, sameProgress } from './fixtures/replay-policy.mjs'
 import { actual, loadRun, replayHooks, tools } from './fixtures/stage-hooks.mjs'
 
 const [name = 'live4', old, current = '.'] = process.argv.slice(2)
@@ -85,7 +86,24 @@ for (const n of boundaries.keys()) {
   assert.equal(removed.map(r => at(r.n).ordinal).join('|'), at(n).removedOrdinals)
   assert.equal(removed.reduce((a, r) => a + r.bytes, 0), +at(n).returnedBytes)
 }
-if (old) assert.deepEqual(await evaluate(old), result)
+if (old) {
+  const prior = await evaluate(old)
+  if (!contextualBuild(current)) assert.deepEqual(prior, result)
+  else {
+    checkSections(old, prior.fixed.statics)
+    checkSections(current, fixed.statics)
+    assert.deepEqual({ ...fixed, statics: prior.fixed.statics }, prior.fixed)
+    for (const key of ['fallback', 'fresh']) sameProgress(result[key].rows, prior[key].rows, key)
+    for (const key of ['muted', 'condensed']) {
+      assert.equal(prior[key].length, result[key].length)
+      for (const [i, { rows, ...metrics }] of result[key].entries()) {
+        const { rows: before, ...previous } = prior[key][i]
+        assert.deepEqual(metrics, previous)
+        sameProgress(rows, before, key + ' ' + i)
+      }
+    }
+  }
+}
 console.log(JSON.stringify({
   name, compared: !!old, steps: timing.length, folds: boundaries.size,
   condensed: result.condensed.map(({ every, rows }) => ({

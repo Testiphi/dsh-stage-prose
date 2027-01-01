@@ -26,7 +26,7 @@ function settlement(source) {
   if (source.stopReason === 'completed') return 'review'
 }
 
-function hasOutput(block) {
+export function hasOutput(block) {
   if (block?.type === 'image') return true
   if (block?.type !== 'text' || typeof block.text !== 'string') return false
   const text = block.text.trim()
@@ -43,6 +43,10 @@ export class ReportRecovery {
   #batch = new Map()
   #catalog = false
   #step
+
+  get misses() {
+    return this.#confirmed ? this.#misses : 0
+  }
 
   clear() {
     this.#armed = undefined

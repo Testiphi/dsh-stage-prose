@@ -2,6 +2,7 @@
 // Only the sanitized event tables and package hooks are used. Grading is
 // manual. Replacing a cue in this replay cannot change a recorded grade.
 import assert from 'node:assert/strict'
+import { checkSections } from './fixtures/replay-policy.mjs'
 import { actual, replayHooks } from './fixtures/stage-hooks.mjs'
 import { stageRun } from './fixtures/stage-runs.mjs'
 
@@ -73,14 +74,14 @@ async function check(run) {
   const result = await fixed(run, current)
   const noRefund = await fixed(run, current, 'none')
   assert(result.attribution)
-  assert.deepEqual(result.statics, [887, 293])
+  checkSections(current, result.statics)
   verifyRecorded(run, result.rows)
   assert(!result.rows.some(r => r.attributed))
   const cases = await missed(run, current)
   if (previous) {
     const old = await fixed(run, previous)
     assert(!old.attribution)
-    assert.deepEqual(old.statics, result.statics)
+    checkSections(previous, old.statics)
     assert.deepEqual(schedule(old.rows), schedule(result.rows))
     assert.deepEqual(schedule((await fixed(run, previous, 'none')).rows), schedule(noRefund.rows))
     assert.deepEqual(await missed(run, previous), cases)

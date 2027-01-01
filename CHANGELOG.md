@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.8
+
+### Highlights
+
+- **Follow the work from the start.** On longer tasks, Stage Prose encourages the model to explain its first step and share concrete findings as it goes. Related findings can go together without repeating the plan.
+- **Keep going after a follow-up.** When you add work mid-task, the plugin looks for fresh results before prompting again. Several quick additions share one early reminder. Requests for silence or a strict output format still take priority.
+- **Get an update after a long tool call.** If the model speaks and then spends a long time running tools, the next request can carry a reminder as soon as results come back. The model is also encouraged to return partway through slow batches and resume where it left off.
+- Your timing and custom text carry over. The plugin makes no extra model requests.
+
+### 升级说明
+
+- **从开工就能跟上进度。** 长任务开始时，鼓励模型先说准备做什么。查到问题、排除一个方向或遇到阻碍时，用一两句话交代清楚。相近的发现一起说，少重复计划和待办名单。
+- **中途补充要求，也能接着报。** 新要求有了实际进展，就有机会早点收到汇报。连续补充几次会合并处理。要求静默或只输出指定格式时，仍按你的要求来。
+- **说完就跑长工具，回来也记得报。** 即使上一条刚说过话，工具执行时间够长，拿到结果后的下一次请求也能触发提醒。遇到耗时的批量查询，还会引导模型分段返回，交代发现后接着查。
+- 保留原来的提醒间隔和自定义文案，不额外调用模型。
+
 ## 1.0.7
 
 ### Highlights

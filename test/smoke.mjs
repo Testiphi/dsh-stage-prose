@@ -63,10 +63,12 @@ try {
   const tail = sections.find(s => s.name === 'deployment:stage-report-tail')
   check('main section order', main?.order === 450, String(main?.order))
   check('main section text', typeof main?.text === 'function' && main.text().includes('过程说明'))
-  check('stock guidance permits silence without evidence', main.text().includes('仍需工具且有新事实') && main.text().includes('无证据就继续'))
-  check('parent verification waits for its own result', main.text().includes('子任务自测注明来源。亲自复验须等该项结果返回再报。'))
+  check('long tasks open with a goal before tools', main.text().includes('长任务动手前，先说目标和第一步。'))
+  check('stock guidance groups concrete progress without repeating plans', main.text().includes('不必等提醒') && main.text().includes('一两句话说清具体做了什么、结果怎样') && main.text().includes('同类发现一起讲，不重复计划和名单') && main.text().includes('先报发现再续查') && main.text().includes('收尾查漏'))
+  check('parent verification waits for its own result', main.text().includes('子任务自测注明来源，亲自复验须等该项结果再报。'))
   check('tail section order follows WEB_SURFACE', tail?.order === 10150, String(tail?.order))
-  check('tail section text', typeof tail?.text === 'function' && tail.text().includes('汇报提醒'))
+  check('tail section keeps task and progress together', typeof tail?.text === 'function' &&
+    tail.text().startsWith('长任务先讲目标和第一步。新发现主动报，同条用所需工具。旧提醒失效。完成就答复。'))
   check('tail includes a boundary against repeating internal instructions', tail.text().endsWith(PROGRESS_BOUNDARIES.zh))
 
   check('session/event listener registered', events.session.length === 1)
@@ -239,7 +241,7 @@ try {
   toolReply('run_code')
   readFile('PRIVATE_FILENAME.js')
   const readNudge = (await preStep(14, 4)).messages[0]?.content[0]?.text
-  check('PTC uses the inspection reminder without retaining file or result text', readNudge?.includes('刚读到') && !readNudge.includes('PRIVATE_'))
+  check('PTC uses the inspection reminder without retaining file or result text', readNudge?.includes('先说在查什么') && readNudge.includes('读到了什么条件') && !readNudge.includes('PRIVATE_'))
   emit({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '发现了重复写入。' }, { type: 'tool-call', name: 'edit' }] } } })
   check('a report with tools ends the current reminder', (await preStep(14, 5)).messages[0]?.content[0]?.text.includes('本次提醒已结束'))
   emit({ type: 'turn/start' })
@@ -251,7 +253,7 @@ try {
   toolReply('run_code')
   for (let i = 0; i < 5; i++) readFile('PRIVATE_FILENAME.js')
   const mixed = (await preStep(16, 3)).messages[0]?.content[0]?.text
-  check('PTC reads after earlier work keep the result cue without copying data', mixed?.includes('实际检查结果') && mixed.includes('只有摘要') && !mixed.includes('PRIVATE_'))
+  check('PTC reads after earlier work keep the result cue without copying data', mixed?.includes('解决什么问题') && mixed.includes('查到哪一步') && !mixed.includes('PRIVATE_'))
   // A completed PTC dispatch says nothing about the underlying assertions.
   // Keep both the aggregate and its (possibly partial) details out of the cue.
   const guidance = main.text()

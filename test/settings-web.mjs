@@ -69,16 +69,17 @@ const server=createServer(async(req,res)=>{
  const focus=stock&&last.role==='user'&&lastText==='先报具体发现';
  const scoped=stock&&last.role==='user'&&lastText==='先报单项发现';
  const refresh=stock&&last.role==='user'&&lastText==='先报一项新发现，不累加';
- const hasReminder=focus||scoped||refresh||JSON.stringify(last.content).includes(marker);
+ const contextual=stock&&last.role==='user'&&/^(?:先说(?:在|你|清|任务|问题|对象)|说问题和进展|先告诉用户|先交代现在|先报当前进展|若需工具，同条先报进展|调工具前先报|Pair your update with a tool call\.|Report, use tools\.)/u.test(lastText??'');
+ const hasReminder=focus||scoped||refresh||contextual||JSON.stringify(last.content).includes(marker);
  requests.push({
-   evidenceGate:/有新(?:事实|发现)/.test(JSON.stringify(last.content)),
+   evidenceGate:/读到了什么条件或现象|已查到哪一步.*点名一个具体对象|查到了哪一步.*能报线索|还缺的验证|已有的线索/.test(lastText??''),
    lastRole:last.role,containsTool,hasReminder,hasPause:JSON.stringify(last.content).includes('本次提醒已结束'),
    ...(renewal&&hasReminder?{bytes:Buffer.byteLength(lastText)}:{}),
    ...(recovery?{focus}:{}),
    ...(readingStage?{scoped,refresh}:{}),
-   guidance:stock?context.includes('阶段未完也报已核实的发现或阻碍')&&context.includes('亲自复验须等该项结果返回再报')&&
-     context.includes('报单项，不累加、不套旧数。省去已报数字、实例和计划'):context.includes('UI_GUIDANCE_20261127'),
-   tail:context.includes(stock?'平时用工具，新提醒先报新发现，不推算总数':'UI_TAIL_20261127'),
+   guidance:stock?context.includes('长任务动手前，先说目标和第一步')&&context.includes('边做边说，不必等提醒')&&context.includes('还需工具时，同条汇报并调用')&&context.includes('循环内逐项发起并await，勿预排')&&context.includes('每项后if(Date.now()-t>=45000)break')&&context.includes('交回结果和首个未做项')&&context.includes('先报发现再续查')&&context.includes('亲自复验须等该项结果再报')&&
+     context.includes('一两句话说清具体做了什么、结果怎样')&&context.includes('同类发现一起讲，不重复计划和名单')&&context.includes('收尾查漏。总数用工具汇总'):context.includes('UI_GUIDANCE_20261127'),
+   tail:context.includes(stock?'长任务先讲目标和第一步。新发现主动报，同条用所需工具':'UI_TAIL_20261127'),
    n,stage:context.includes(marker),
    timeline:context.includes('Task progress checkpoint:'),toolResults,
  });

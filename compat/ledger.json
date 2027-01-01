@@ -1,5 +1,11 @@
 {
-  "pluginRelease": "1.0.7",
+  "pluginRelease": "1.0.8",
+  "stageProse108": {
+    "package": "1.0.8",
+    "scope": "Proactive progress at task start and intermediate results, mid-turn follow-ups, elapsed time after long tool calls and guidance for returning between slow groups of operations.",
+    "limitations": "The next model request is the earliest opportunity to prompt after a tool call. The plugin cannot interrupt an active batch or guarantee that the model will speak. The retained dynamic text limit is per turn.",
+    "details": ["compat/dsh-108-development.md", "compat/dsh-108-dev5.md", "compat/dsh-108-dev13.md"]
+  },
   "stageProse107": {
     "package": "1.0.7",
     "scope": "Isolated DSH 0.3.0-rc.1 and 0.3.0-rc.2. Local installation, upgrades and rollback, bilingual details, settings, progress recovery, folding and compression receipts.",

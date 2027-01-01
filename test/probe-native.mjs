@@ -72,14 +72,92 @@ try {
     on: (name, handler) => handlers.set(name, handler),
     systemPrompt: { section: section => sections.push(section) },
   })
+  const contextual = sections[0].text().includes('不必等提醒')
   const checkGuidance = () => {
-    assert.match(sections[0].text(), /子任务自测注明来源.*亲自复验须等该项结果返回再报/)
-    assert.match(sections[0].text(), /本次总数就报单项.*省去已报数字、实例和计划/)
-    assert.match(sections[1].text(), /平时用工具，新提醒先报新发现，不推算总数/)
-    assert.deepEqual(sections.map(s => Buffer.byteLength(s.text().replaceAll('\r\n', '\n').trim())), [887, 293])
+    assert.match(sections[0].text(), /子任务自测注明来源.*亲自复验须等该项结果(?:返回)?再报/)
+    if (['1.0.8-dev.12', '1.0.8-dev.13', '1.0.8'].includes(version)) {
+      const main = sections[0].text()
+      if (version !== '1.0.8-dev.12') {
+        assert.match(main, /长任务动手前，先说目标和第一步.*简单问题直答/)
+        assert.match(main, /边做边说，不必等提醒.*每做完一小段.*一两句话说清具体做了什么、结果怎样.*遇阻或改方向.*同类发现一起讲，不重复计划和名单/)
+        assert.match(main, /收尾查漏.*总数用工具汇总/)
+      } else {
+        assert.match(main, /长任务首次用工具前.*目标和第一步.*说完就做/)
+        assert.match(main, /第一批结果.*不必等提醒.*点名具体对象，说清发现如何影响下一步/)
+        assert.match(main, /核对原条件和承诺，补漏或说明缺项.*总数、余量只报工具汇总/)
+      }
+      assert.match(main, /只写正文会结束本轮.*还需工具时，同条汇报并调用.*需确认先问/)
+      assert.match(main, /先试一项.*每批t=Date\.now\(\).*循环内逐项发起并await，勿预排.*每项后if\(Date\.now\(\)-t>=45000\)break.*交回结果和首个未做项.*先报发现再续查.*快查合批.*单项不拆/)
+      assert.match(sections[1].text(), /先讲目标和第一步.*新发现主动报，同条用所需工具/)
+    } else if (version === '1.0.8-dev.11') {
+      const main = sections[0].text()
+      assert.match(main, /长任务首次用工具前.*目标和第一步.*说完就做/)
+      assert.match(main, /第一批结果.*不必等提醒.*说清对象、发现和下一步.*不报时限和小计/)
+      assert.match(main, /只写正文会结束本轮.*还需工具时，同条汇报并调用.*需确认先问/)
+      assert.match(main, /先试一项.*每批t=Date\.now\(\).*循环内逐项发起并await，勿预排.*每项后若Date\.now\(\)-t>=45000.*返回结果和下一项.*先说查到哪，从next续查.*快查合批.*单项不拆/)
+      assert.match(main, /核对原条件和承诺，补漏或说明缺项.*总数、余量只报工具汇总/)
+      assert.match(sections[1].text(), /先讲目标和第一步.*新发现主动报，同条用所需工具/)
+    } else if (version === '1.0.8-dev.10') {
+      const main = sections[0].text()
+      assert.match(main, /长任务首次用工具前.*目标和第一步.*说完就做/)
+      assert.match(main, /第一批结果.*不必等提醒.*说清对象、发现和下一步.*省去标签和小计/)
+      assert.match(main, /只写正文会结束本轮.*还需工具时，同条汇报并调用.*需确认先问/)
+      assert.match(main, /先试一项.*每批t=Date\.now\(\).*逐页或逐对象 await，勿全发.*每项后若Date\.now\(\)-t>=45000.*结果和首个未做项.*先说查到哪再照单续做.*快查合批.*单项不拆/)
+      assert.match(main, /核对原条件，缺项待核.*总数、余量只报工具汇总，别累加小计/)
+      assert.match(sections[1].text(), /先讲目标和第一步.*新发现主动报.*同条用所需工具/)
+    } else if (version === '1.0.8-dev.9') {
+      const main = sections[0].text()
+      assert.match(main, /长任务首次用工具前.*目标和第一步.*说完就做/)
+      assert.match(main, /第一批结果.*不必等提醒.*点名具体对象.*发现和下一步.*不逐批报小计/)
+      assert.match(main, /只写正文会结束本轮.*还需工具时，同条汇报并调用.*需确认先问/)
+      assert.match(main, /先试一项.*每批t=Date\.now\(\).*逐组发.*每组后若Date\.now\(\)-t>=45000.*结果和首个未做项.*对照清单续做.*快操作合批.*单项不拆/)
+      assert.match(main, /未查齐就说待核.*不下结论.*总数、余量只报工具原值.*否则报单项，不心算/)
+      assert.match(sections[1].text(), /先讲目标和第一步.*新发现主动报.*同条用所需工具/)
+    } else if (version === '1.0.8-dev.8') {
+      const main = sections[0].text()
+      assert.match(main, /长任务首次用工具前.*目标和第一步/)
+      assert.match(main, /第一批结果.*不必等提醒.*点名具体对象.*发现如何影响下一步/)
+      assert.match(main, /只写正文会结束本轮.*汇报和工具调用放在同一条回复.*需确认先问/)
+      assert.match(main, /首批起逐组发.*截止点Date\.now\(\)\+45000.*每组后记首个未做项.*到时即返回.*结果和断点.*按断点续做.*核对清单.*快操作合批.*单项不拆/)
+      assert.match(main, /分清线索和实测.*总数、余量只报工具原值.*否则报单项/)
+      assert.match(sections[1].text(), /先讲目标和第一步.*新发现主动报.*同条用所需工具/)
+    } else if (version === '1.0.8-dev.7') {
+      const main = sections[0].text()
+      assert.match(main, /长任务首次用工具前.*目标和第一步/)
+      assert.match(main, /第一批结果.*不必等提醒.*点名具体对象.*为何排除/)
+      assert.match(main, /只写正文会结束本轮.*汇报和工具调用放在同一条回复.*需确认先问/)
+      assert.match(main, /仓库或检查项逐组发.*每组后看本批耗时.*满四十五秒退出循环.*结果和断点.*快操作合批.*单项不拆/)
+      assert.match(main, /分清线索和实测.*没给总数就报单项.*不累加/)
+      assert.match(sections[1].text(), /先讲目标和第一步.*新发现主动报.*同条用所需工具/)
+    } else if (version === '1.0.8-dev.6') {
+      assert.match(sections[0].text(), /长任务首次用工具前.*目标和第一步/)
+      assert.match(sections[0].text(), /第一批结果.*不必等提醒.*点名具体对象.*为何排除/)
+      assert.match(sections[0].text(), /Date\.now\(\)计时.*满四十五秒.*结果和断点.*快操作合批.*单项不拆/)
+      assert.match(sections[0].text(), /区分线索和已验证的结果.*没给总数就报单项.*不累加/)
+      assert.match(sections[1].text(), /先讲目标和第一步.*点名对象.*说清新发现/)
+    } else if (contextual) {
+      assert.match(sections[0].text(), /第一批结果.*不必等提醒.*已查到哪一步/)
+      assert.match(sections[0].text(), /区分线索和已验证的结果.*没给总数就报单项.*不累加/)
+      assert.match(sections[1].text(), /有了新线索.*在做什么.*进展如何/)
+    } else {
+      assert.match(sections[0].text(), /本次总数就报单项.*省去已报数字、实例和计划/)
+      assert.match(sections[1].text(), /(?:平时用工具，|同类合并，重点及时报。)新提醒先报新发现，不推算总数/)
+    }
+    assert.deepEqual(sections.map(s => Buffer.byteLength(s.text().replaceAll('\r\n', '\n').trim())), [['1.0.8-dev.9', '1.0.8-dev.10', '1.0.8-dev.11', '1.0.8-dev.12', '1.0.8-dev.13', '1.0.8'].includes(version) ? 821 : 887, 293])
     assert.equal(readFileSync(join(dir, 'guidance.md'), 'utf8'), legacy)
   }
   checkGuidance()
+  const grouping = sections[0].text().includes({
+    '1.0.8': '同类发现一起讲',
+    '1.0.8-dev.13': '同类发现一起讲',
+    '1.0.8-dev.12': '点名具体对象，说清发现如何影响下一步',
+    '1.0.8-dev.11': '不报时限和小计',
+    '1.0.8-dev.10': '省去标签和小计',
+  }[version] ?? '不逐批报小计')
+  if (/^1\.0\.8(?:-dev\.[1-9]\d*)?$/.test(version)) assert(grouping && (contextual || sections[1].text().includes('同类合并，重点及时报')))
+  if (/^1\.0\.8-dev\.(?:[3-9]|1[0-3])$/.test(version)) assert(contextual)
+  if (version === '1.0.8-dev.4') assert.match(sections[0].text(), /超一分钟.*run_code.*快操作合批.*单项不拆/)
+  if (version === '1.0.8-dev.5') assert.match(sections[0].text(), /首项耗时分批.*近一分钟.*断点.*结束本次 run_code 再续跑.*快操作合批.*单项不拆/)
   const id = 'native-fold-fixture'
   const log = checkSessionLog(id, buildSessionHeader(id), [], 0, 'create')
   const session = Session.fromData(new ArraySessionData(log, { getState() {} }), { mode: 'create' })
@@ -101,6 +179,7 @@ try {
     const nudges = session.deriveMessages().filter(m => m.source?.kind === 'stage-prose-nudge')
     return [nudges.length, nudges.reduce((sum, m) => sum + Buffer.byteLength(m.content[0].text), 0)]
   }
+  let contextualCues = 0
   let sent = 0, total = 0, peak = 0, peakBytes = 0, lastStep = 0, upgrades = 0, focused = 0
   const step = async (turn, step, delay = 5_000, report = false, messages = [], name = 'read') => {
     const data = { turn, step }
@@ -113,10 +192,16 @@ try {
       if (message.source.kind !== 'stage-prose-nudge') continue
       lastStep = step
       sent++
-      if (turn === 1 && message.content[0].text.startsWith('先报')) focused++
+      if (turn === 1 && message.content[0].text === '先报具体发现') focused++
       if (turn === 1 && sent > 4 && Buffer.byteLength(message.content[0].text) > 33) {
-        assert(step > 200)
-        upgrades++
+        const size = Buffer.byteLength(message.content[0].text)
+        if (contextual && size <= 63) {
+          assert(size >= 45 && step <= 200)
+          contextualCues++
+        } else {
+          assert(step > 200)
+          upgrades++
+        }
       }
       total += Buffer.byteLength(message.content[0].text)
     }
@@ -166,7 +251,8 @@ try {
   assert(sent > 80 && total > 2048 && lastStep >= 1182)
   assert.equal(upgrades, 1)
   assert(focused > 30)
-  const long = { sent, total, peak, peakBytes, lastStep, upgrades, focused, checkpoints }
+  if (contextual) assert(contextualCues > 0)
+  const long = { sent, total, peak, peakBytes, lastStep, upgrades, focused, contextualCues, checkpoints }
   await fold(session.surface.nodes.at(-1))
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   // Put the entire text allowance in one committed custom reminder.
@@ -270,8 +356,8 @@ try {
   // requests must still arrive after both quiet continuations.
   await begin(5)
   const rapid = [], replies = new Set([4, 8, 12, 21, 22, 23, 27, 28, 29, 33, 37])
-  const expected = new Map([[18, '先报一句新发现，没有就继续。'], [21, '先报具体发现'],
-    [24, '合并注明来源'], [30, '不必逐项报进展']])
+  const expected = new Map([[18, contextual ? '先说任务进展和线索，再继续。' : '先报一句新发现，没有就继续。'], [21, '先报具体发现'],
+    [24, '合并注明来源'], [30, grouping ? '同类批次合并报' : '不必逐项报进展']])
   for (let i = 1; i <= 37; i++) {
     const messages = i === 24 ? [createUserMessage({
       source: { kind: 'subagent-settled', form: 'notice', senderSessionId: 'verified-child',
@@ -318,9 +404,34 @@ try {
   assert.deepEqual(attributed.slice(0, 2), [[4, 237, true], [5, 45, true]])
   assert.deepEqual(attributed.map(([i]) => i), [4, 5, 12])
   assert.equal(attributed.at(-1)[2], false)
+  await fold(session.surface.nodes.at(-1))
   session.append('turn/end', { turn: 6, reason: { kind: 'completed' } })
+  // A steady 20s per read must not buy any extra message. A fresh
+  // instruction has priority. The next due inspection can name batches.
+  const batches = []
+  await begin(7)
+  const extra = new Map([[9, '请再核对边界。'], [18, '不要汇报进度。'], [19, '继续。'], [21, '恢复阶段汇报。']])
+  for (let i = 1; i <= 30; i++) {
+    const messages = extra.has(i) ? [createUserMessage({
+      source: { kind: 'user' }, content: [text(extra.get(i))],
+    })] : []
+    if (await step(7, i, 20_000, i >= 4 && i <= 13, messages)) {
+      assert(!extra.has(i))
+      const cue = session.deriveMessages().findLast(m => m.source?.kind === 'stage-prose-nudge')
+      const value = cue.content[0].text
+      if (i === 17) assert.equal(value.includes('同类批次合并报'), grouping)
+      batches.push([i, Buffer.byteLength(value)])
+    }
+    if (i === 5 || i === 16) {
+      await fold(session.surface.nodes.at(-1))
+      assert.deepEqual(stats(), [0, 0])
+    }
+  }
+  assert.deepEqual(batches.map(([i]) => i), [4, 5, 17, 24, 27, 30])
+  assert.deepEqual(batches.find(([i]) => i === 24), [24, 33])
+  session.append('turn/end', { turn: 7, reason: { kind: 'completed' } })
   handlers.get('session/disposed')(session)
-  console.log(JSON.stringify({ host, version, archive: !!archive, long, stages, rapid, attributed, handoffs: handoffs.length, custom: [0, 1, 0, 0, 1, 0] }))
+  console.log(JSON.stringify({ host, version, archive: !!archive, long, stages, rapid, attributed, batches, handoffs: handoffs.length, custom: [0, 1, 0, 0, 1, 0] }))
 } finally {
   Date.now = oldNow
   if (oldHome === undefined) delete process.env.DSH_HOME

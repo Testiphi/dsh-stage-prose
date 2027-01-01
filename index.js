@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { openConfig } from './core/config.js'
 import { installSettingsApi } from './core/settings-api.js'
 import { createProgressMiddleware, PROGRESS_BOUNDARIES, detectLanguage } from './core/progress.js'
-import { firstVisibleAt, hasReportedText, isSubagent, reminderMessage, messageRequestsSilence, sessionKey, userText } from './core/narration.js'
+import { firstVisibleAt, hasReportedText, isPlanOnly, isSubagent, reminderMessage, progressIntent, sessionKey, userText } from './core/narration.js'
 
 /** Cordis plugin name. */
 export const name = 'stage-prose'
@@ -106,21 +106,16 @@ export function apply(ctx) {
     tiered: true,
     stockGuidance: () => readGuidance().trim().replaceAll('\r\n', '\n') === stock,
   })
-  const quietTurns = new Set()
-
   ctx.effect(() => ctx.on('session/event', (session, event) => {
+    if (!event) return
     const id = sessionKey(session)
-    if (event?.type === 'turn/start') {
-      quietTurns.delete(id)
+    if (event.type === 'turn/start') {
       progress.startTurn(id, event.data?.turn)
-    } else if (event?.type === 'user/message' && event.data?.source?.kind === 'user') {
-      const text = userText(event.data)
-      if (messageRequestsSilence(event.data)) quietTurns.add(id)
-      progress.userMessage(id, text)
+    } else if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
+      progress.userMessage(id, userText(event.data), progressIntent(event.data))
     }
-    // A real report may start cooldown while normal slots are empty.
-    // Keep observing commits so a later checkpoint can retire old reminders.
-    if (!event || quietTurns.has(id)) return
+    // Silence blocks sending, not observation. A report or a real checkpoint
+    // can still affect the remaining allowance if the user resumes updates.
     progress.observeBudget(id, event, session)
     if (event.type === 'assistant/message') {
       const message = event.data?.message
@@ -129,7 +124,8 @@ export function apply(ctx) {
         : []
       const hasVisibleText = hasReportedText(message)
       const visibleAt = hasVisibleText && tools.length ? firstVisibleAt(event.data.stream) : undefined
-      progress.endStep(id, { hasVisibleText, tools, visibleAt, interrupted: event.data?.interrupted })
+      progress.endStep(id, { hasVisibleText, tools, visibleAt, interrupted: event.data?.interrupted,
+        planOnly: hasVisibleText && tools.length > 0 && isPlanOnly(message, event.data?.step === 1) }, event)
     } else if (event.type === 'tool/call') {
       progress.toolCall(id, event.data?.name)
     } else if (event.type === 'tool/ptc-dispatch' && event.data?.isError === false) {
@@ -143,7 +139,6 @@ export function apply(ctx) {
   }), 'stage-prose.session-events')
 
   ctx.effect(() => ctx.on('session/disposed', (session) => {
-    quietTurns.delete(sessionKey(session))
     progress.dispose(sessionKey(session))
   }), 'stage-prose.session-gc')
 
@@ -154,7 +149,7 @@ export function apply(ctx) {
     const session = agent?.session
     const id = sessionKey(session)
     // Skip disk and registry lookups while waiting for time or a checkpoint.
-    if (quietTurns.has(id) || progress.skipStep(id) || isSubagent(session)) return decision
+    if (progress.skipStep(id) || isSubagent(session)) return decision
     // Leave new human instructions last, including steering during a burst.
     // The host commits them after this hook and records any turn-wide opt-out.
     if (decision.messages.some(message => message?.source?.kind === 'user')) return decision

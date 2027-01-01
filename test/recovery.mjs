@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createProgressMiddleware } from '../core/progress.js'
-import { hasReportedText } from '../core/narration.js'
+import { hasReportedText, isPlanOnly } from '../core/narration.js'
 import { protectedLine, success } from './fixtures/fold-receipts.mjs'
 
 const text = text => ({ type: 'text', text })
@@ -52,11 +52,17 @@ function driver({ lang = 'zh', stock = () => true, id = 'parent' } = {}) {
     }
     const bytes = Buffer.byteLength(cue.instruction)
     if (focus) {
-      assert(bytes <= 18)
-      assert.match(cue.instruction, lang === 'zh' ? /^先报/ : /^Report /)
+      if (diagnostics.includes('wording=context')) {
+        assert(['finding', 'result', 'change'].includes(focus))
+        assert(bytes > 18 && bytes <= 63)
+        assert.match(cue.instruction, lang === 'zh' ? /^先说/ : /^(Say|Explain|Report) /)
+      } else {
+        assert(bytes <= 18)
+        assert.match(cue.instruction, lang === 'zh' ? /^先报/ : /^Report /)
+      }
     }
     assert(!diagnostics.includes('PRIVATE') && !cue.instruction.includes('PRIVATE'))
-    return { ...cue, focus, bytes, scoped: diagnostics.includes(' scope=reading') }
+    return { ...cue, focus, bytes, context: diagnostics.includes('wording=context'), scoped: diagnostics.includes(' scope=reading') }
   }
   function respond({
     tool = 'wait_agent', ptc = [], catalog = false, prose, interrupted, source = 'model', ms = 90_000,
@@ -71,7 +77,7 @@ function driver({ lang = 'zh', stock = () => true, id = 'parent' } = {}) {
     const message = { content, source: { kind: source, provider: 'local', model: 'demo' } }
     const base = { turn: turn - 1, step }
     emit('assistant/message', { ...base, interrupted, message }, 'append')
-    p.endStep(id, { hasVisibleText: hasReportedText(message), tools: tool ? [tool] : [], interrupted })
+    p.endStep(id, { hasVisibleText: hasReportedText(message), planOnly: isPlanOnly(message), tools: tool ? [tool] : [], interrupted })
     if (!tool) return
     emit('tool/call', { ...base, name: tool, callId: call })
     p.toolCall(id, tool)
@@ -91,7 +97,8 @@ function driver({ lang = 'zh', stock = () => true, id = 'parent' } = {}) {
     respond()
     for (let i = 0; i < 4; i++) {
       const cue = prompt({ commit: commits[i] })
-      assert(cue.bytes > 100 && !cue.focus)
+      assert(cue.bytes > 42 && !cue.focus)
+      if (i === 0) assert(cue.bytes > 100)
       respond(i === 3 ? last : {})
     }
   }
@@ -176,6 +183,7 @@ test('delegate credit only rewords a due stock request, at the same UTF-8 cost i
     const launch = { tool: 'subagent', catalog: true }
     const marked = early({ lang }, launch)
     assert.equal(marked.bytes, normal.bytes)
+    assert.doesNotMatch(marked.instruction, /18 words/)
     assert.match(marked.instruction, lang === 'zh' ?
       /子任务自测注明来源.*自己复验.*等结果返回再报/ : /Credit other agents.*own checks only after results/)
     assert.notEqual(marked.instruction, normal.instruction)
@@ -278,7 +286,10 @@ test('a report, user steering or new turn clears misses, but a protected notice 
   d.ready({ tool: 'write', prose: protectedLine })
   assert.equal(d.prompt().focus, 'change')
   d.respond({ tool: 'read', prose: protectedLine + '\n有一个新结果。' })
-  assert.equal(d.prompt().trigger, 'pause')
+  // The first public reply after consecutive misses cools locally.
+  const was = d.diagnostics()
+  assert.equal(d.prompt(), undefined)
+  assert.equal(d.diagnostics(), was)
   d.respond({ tool: 'write' })
   assert.equal(d.prompt().focus, undefined)
   d.respond({ tool: 'read' })
@@ -363,7 +374,7 @@ test('a reading refresh asks for one local fact and leaves both miss recovery st
     assert.deepEqual([cue.trigger, cue.bytes, cue.focus], ['time', zh ? 33 : 34, undefined])
     assert.equal(cue.instruction, zh ? '先报一项新发现，不累加' : 'Report one new, local observation.')
     d.respond(batch)
-    assert.equal(d.prompt().instruction, zh ? '（过程提醒）只报新证据' : '(process reminder) New facts only.')
+    assert.equal(d.prompt().instruction, zh ? '先说在做什么、做到哪了' : 'Sum up the task and progress made.')
     d.respond(batch)
     assert.equal(d.prompt().focus, 'finding')
   }
@@ -376,7 +387,7 @@ test('no local refresh on missing evidence, mixed work, a checkpoint or a handof
     { tool: 'todo_write' }, { tool: 'wait_agent' },
   ]) {
     const d = beforeReadingRefresh('zh', batch)
-    assert.equal(d.prompt().instruction, '（过程提醒）只报新证据')
+    assert.equal(d.prompt().instruction, '先说在做什么、做到哪了')
   }
   for (const mode of ['fold', 'incoming', 'settled', 'stale']) {
     const d = beforeReadingRefresh('zh', { tool: 'read' })
@@ -384,7 +395,7 @@ test('no local refresh on missing evidence, mixed work, a checkpoint or a handof
     if (mode === 'settled') d.admit(notice('completed'))
     if (mode === 'stale') d.advance(90_001)
     const messages = mode === 'incoming' ? [notice('error')] : []
-    assert.equal(d.prompt({ messages }).instruction, '（过程提醒）只报新证据', mode)
+    assert.equal(d.prompt({ messages }).instruction, '先说在做什么、做到哪了', mode)
   }
 })
 
@@ -447,7 +458,7 @@ test('a local finding needs sustained read-only work and a fresh, committed resu
     d.respond({ ...opts, ms: 45_000 })
     d.respond({ ...opts, ms: 45_000 })
     const cue = d.prompt()
-    assert.equal(cue.instruction, '（过程提醒）', JSON.stringify(opts))
+    assert.equal(cue.instruction, '先报当前进展', JSON.stringify(opts))
     assert(!cue.scoped)
   }
   for (const mode of ['single', 'stale', 'mixed', 'fold', 'notice', 'incoming', 'steer']) {
@@ -495,6 +506,75 @@ function pastFirstReport(options, messages) {
   assert.equal(pause.trigger, 'pause')
   return { d, pause }
 }
+
+test('a plan cannot hide later task context when no early shortening paid for it', () => {
+  for (const lang of ['zh', 'en']) for (const compact of [false, true]) {
+    const { d } = pastFirstReport({ lang })
+    const plan = lang === 'zh' ? '接下来处理下一项。' : 'Next, I will check another item.'
+    const end = compact ? 9 : 4
+    for (let i = 3; i <= end; i++) {
+      silence(d, 3, i > 8 ? 30_000 : 20_000)
+      const cue = d.prompt()
+      assert(cue.level > 0)
+      d.respond({ ...visible, prose: i === end ? plan : visible.prose })
+    }
+    assert(!d.prompt())
+    // The existing cooling and time-only windows still apply.
+    silence(d, 2, 29_999)
+    assert(!d.prompt())
+    silence(d, 1, compact ? 30_002 : 2)
+    const next = d.prompt()
+    assert.equal(next.bytes, compact ? 18 : lang === 'zh' ? 33 : 34)
+    assert.match(next.instruction, lang === 'zh' ? /对象和发现|说问题和进展/ : /item and what you found|work so far/)
+    assert(!d.prompt())
+  }
+})
+
+test('a contextual cue retains the compact retry after real retirement, never after a failed fold', () => {
+  for (const mode of ['success', 'retained', 'failure']) {
+    const d = driver()
+    d.ready()
+    const cue = d.prompt()
+    assert(cue.bytes > 34 && cue.bytes < 100)
+    assert(cue.context)
+    d.respond({ tool: 'read' })
+    d.fold([1], mode)
+    const next = d.prompt()
+    assert.equal(next.bytes > 100, mode === 'success', mode)
+    d.respond({ tool: 'read' })
+    // Without retirement, short-cue savings may still fund context,
+    // but cannot pay for a full retry.
+    const after = d.prompt()
+    assert(after.bytes <= (after.context ? 63 : 34))
+    if (mode === 'success') assert(!after.context)
+  }
+})
+
+test('a report between opportunities after two actual misses receives only local cooldown', () => {
+  for (const [commit, pause] of [[true, false], ['foreign', true]]) {
+    const d = driver()
+    d.respond()
+    assert(d.prompt().level > 0)
+    d.respond()
+    assert(d.prompt({ commit }).level > 0)
+    d.respond({ tool: 'read', ms: 1500 })
+    assert(!d.prompt())
+    d.respond(visible)
+    assert.equal(d.prompt()?.trigger, pause ? 'pause' : undefined)
+    silence(d)
+    assert(d.prompt().level > 0)
+  }
+})
+
+test('a spontaneous plan plus one actual finding does not quiet the next milestone', () => {
+  const d = afterReadPause()
+  d.respond({ ...visible, prose: '我会再验证一遍。' })
+  assert(!d.prompt())
+  d.respond(visible)
+  assert(!d.prompt())
+  d.respond(visible)
+  assert.equal(d.prompt().trigger, 'group')
+})
 
 function firstMiss({ lang, fold, response, commit, after } = {}) {
   const { d } = pastFirstReport({ lang })
@@ -611,6 +691,99 @@ test('a paid pair consumes one regular slot but two live messages, with at most 
   }
 })
 
+function afterReadPause(options) {
+  const { d } = pastFirstReport(options)
+  d.fold([1, 2])
+  d.respond(visible)
+  return d
+}
+
+test('repeated reads reword a due inspection without changing its width, cadence or attribution', () => {
+  for (const lang of ['zh', 'en']) {
+    const first = change => {
+      const d = driver({ lang })
+      for (let i = 0; i < 3; i++) {
+        assert(!d.prompt())
+        d.respond({ ms: 1000, tool: 'read', ...(i === 2 ? change : {}) })
+      }
+      const cue = d.prompt()
+      assert.equal(cue.trigger, 'steps')
+      return cue
+    }
+    const batch = first(), ordinary = first({ tool: 'grep' })
+    assert.equal(batch.bytes, ordinary.bytes)
+    assert.doesNotMatch(batch.instruction, /18 words/)
+    assert.match(batch.instruction, lang === 'zh' ? /读到.*同类批次合并报.*当前任务有何影响/ : /Group updates.*useful change/)
+    assert.doesNotMatch(ordinary.instruction, /同类批次|Group updates/)
+    const d = afterReadPause({ lang })
+    burst(d)
+    const cue = d.prompt()
+    assert.deepEqual([cue.trigger, cue.level, cue.bytes], ['group', 0, lang === 'zh' ? 21 : 16])
+    assert.equal(cue.instruction, lang === 'zh' ? '同类批次合并报' : 'Combine updates.')
+    silence(d)
+    assert.equal(d.prompt().trigger, 'steps')
+    d.respond(visible)
+    burst(d)
+    assert.equal(d.prompt({ messages: [notice('completed')] }).instruction,
+      lang === 'zh' ? '合并注明来源' : 'Group. Cite source.')
+  }
+})
+
+test('a batch cue requires consecutive successful single reads with matching committed results', () => {
+  for (const change of [
+    { tool: 'write' }, { tool: 'grep' }, { tool: 'wait_agent' }, { tool: 'run_code', ptc: ['read'] },
+    { many: true }, { interrupted: true }, { source: 'tool' }, { noResult: true }, { stepDelta: 1 },
+    { turnDelta: 1 }, { append: false }, { error: 'cancelled' }, { result: { isError: true } },
+    { result: { isError: undefined } }, { result: { toolCallId: 'foreign' } },
+    { result: { content: [] } }, { result: { content: [text('  ')] } },
+  ]) {
+    const d = driver()
+    d.respond({ tool: 'read', ms: 1000 })
+    d.respond({ tool: 'read', ms: 1000, ...change })
+    d.respond({ tool: 'read', ms: 1000 })
+    assert.doesNotMatch(d.prompt().instruction, /同类批次/, JSON.stringify(change))
+  }
+  const d = afterReadPause()
+  d.respond(visible)
+  d.respond({ ...visible, noResult: true })
+  assert.equal(d.prompt().instruction, '不必逐项报进展')
+})
+
+test('direct answers, handoffs and failed work keep the original wording while snapshots preserve a run', () => {
+  for (const interrupt of [
+    d => d.steer('请补充复核新条件'), d => d.admit(notice('completed')), d => d.admit(notice('error')),
+    d => d.admit(notice('stopped')), d => d.admit({ source: { kind: 'unknown' } }),
+  ]) {
+    const d = afterReadPause()
+    d.respond(visible)
+    interrupt(d)
+    d.respond(visible)
+    d.respond(visible)
+    assert.equal(d.prompt().instruction, '不必逐项报进展')
+  }
+  const d = afterReadPause()
+  d.respond(visible)
+  d.admit({ source: { kind: 'time-context', form: 'snapshot' } })
+  d.respond(visible)
+  assert.equal(d.prompt().instruction, '同类批次合并报')
+})
+
+test('sustained narration never creates extra grouping slots or consumes a later reminder', () => {
+  for (const options of [{}, { stock: () => false }]) {
+    const d = afterReadPause(options)
+    for (let i = 0; i < 32; i++) {
+      d.respond({ ...visible, ms: 20_000 })
+      assert(!d.prompt())
+    }
+    silence(d, 2)
+    assert(!d.prompt())
+    silence(d, 1)
+    const due = d.prompt()
+    assert.equal(due.trigger, 'steps')
+    assert.equal(due.instruction.includes('同类批次'), !options.stock)
+  }
+})
+
 function burst(d) {
   d.respond({ ...visible, ms: 1000 })
   assert(!d.prompt())
@@ -642,7 +815,7 @@ test('handoff and wrap-up grouping comes only after rapid unsolicited pairs, nev
     burst(d)
     const end = d.prompt()
     assert.equal(end.trigger, 'group')
-    assert.match(end.instruction, lang === 'zh' ? /不必逐项报进展/ : /No play-by-play/)
+    assert.equal(end.instruction, lang === 'zh' ? '同类批次合并报' : 'Combine updates.')
     assert(pause.bytes + group.bytes + end.bytes <= (lang === 'zh' ? 102 : 81))
     silence(d)
     assert.equal(d.prompt().trigger, 'steps')

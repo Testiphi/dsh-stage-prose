@@ -1,6 +1,7 @@
 import { overlap } from './fixtures/fold-receipts.mjs'
+import { replay } from './fixtures/followup-hooks.mjs'
 import { foldReceipt } from '../core/receipts.js'
-import { firstVisibleAt, hasReportedText, requestsSilence } from '../core/narration.js'
+import { firstVisibleAt, hasReportedText, progressIntent, requestsSilence } from '../core/narration.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createProgressMiddleware, PROGRESS_BOUNDARIES } from 'dsh-stage-prose/progress'
@@ -368,6 +369,71 @@ test('narrow silence requests exclude quotes and ordinary restrictions', () => {
   }
 })
 
+test('limits on per-item reporting neither mute the turn nor request an earlier cue', () => {
+  const intent = text => progressIntent({ content: [{ type: 'text', text }] })
+  for (const line of [
+    '不用汇报每一批，发现问题及时说。', '不要汇报每一步，只说关键进展。',
+    '不用汇报每次工具调用。', '请不要播报每一个文件的处理结果。',
+    '不必汇报重复的数字。', '不要汇报得这么频繁。', '别再汇报每一项了。',
+    '补充一下，不用汇报每一批。', '补充一点：不用汇报每一步。',
+    '把同类进展合并起来说，不用汇报每一步。', '不用汇报每个阶段的小计。',
+    'Do not report progress after every batch.', "Please don't send status updates on each step.",
+    'No progress updates for every single file.', 'Do not give progress updates after each tool call.',
+    '请看“暂停阶段输出”的说明。', '示例为 `停止阶段汇报` 这个字段。', '请先不要阶段输出插件自动折叠。',
+    "Don't report progress every step.", 'Stop progress updates from being logged.',
+  ]) {
+    assert.equal(requestsSilence(line), false, line)
+    assert.equal(intent(line), undefined, line)
+  }
+  assert.equal(intent('不用汇报每一批，另外检查异常订单。'), 'work')
+  assert.equal(intent('恢复阶段汇报，不用汇报每一步。'), 'resume')
+})
+
+test('an explicit stop or strict output still overrides a request to group updates', () => {
+  for (const line of [
+    '先不要汇报进度。', '暂时不用再汇报了。', '别汇报进度了。', '暂停阶段输出。',
+    '停止阶段汇报。', '不要汇报进度，直到每一批都核对完。', '不要报告任何中间结果。',
+    '不用汇报每一步，只给最终结果。', '不要汇报每一批，仍然只输出 JSON。',
+    'Stop progress updates.', 'No progress updates for now.', 'Work silently on each batch.',
+    'Do not report progress until every file is checked.', 'No progress updates after each step. JSON only.',
+  ]) {
+    assert(requestsSilence(line), line)
+    const content = ['恢复阶段汇报。', line].map(text => ({ type: 'text', text }))
+    assert.equal(progressIntent({ content }), 'silence', line)
+  }
+})
+
+test('a cadence-only steer leaves cooldown and the time-only schedule intact', async () => {
+  for (const n of [3, 6]) {
+    const run = async (inputs, length, duration) => {
+      const timing = Array.from({ length }, (_, i) => [i * duration, i * duration + 100])
+      const turn = { at: 0, timing, reports: [5], answers: [], inputs: { 1: '核对样本。', ...inputs } }
+      return (await replay({ n, cooldown: 60, turns: [turn] })).turns[0]
+    }
+    const first = rows => rows.find(([step, level]) => step > 6 && level)
+    const limit = '补充一下，不用汇报每一批，发现问题及时说。'
+    const ordinary = await run({ 6: '收到。' }, 20, 5000)
+    assert.equal(first(ordinary)[0], 17)
+    assert.deepEqual(await run({ 6: limit }, 20, 5000), ordinary)
+    const extra = first(await run({ 6: limit + '另外检查异常订单。' }, 20, 5000))
+    assert.equal(extra[2], 'steer')
+    assert.equal(extra[0], n === 3 ? 11 : 12)
+
+    for (const [scoped, plain] of [[limit, '收到。'], ['Do not report progress after every batch.', 'OK.']]) {
+      const burst = text => run({ 70: text, 71: text, 72: text }, 150, 15000)
+      const rows = await burst(scoped)
+      assert.deepEqual(rows, await burst(plain))
+      assert(rows.filter(([step, level]) => step < 70 && level).length >= 8)
+      assert(rows.some(([step, level]) => step > 72 && level))
+      assert(!rows.some(([step]) => step >= 70 && step <= 72))
+    }
+    const held = { 6: '先不要汇报进度。', 8: limit, 10: '继续。' }
+    assert(!first(await run(held, 24, 15000)))
+    const resumed = first(await run({ ...held, 12: '恢复阶段汇报，不用汇报每一步。' }, 24, 15000))
+    assert.equal(resumed[0], 12 + n)
+  }
+})
+
 test('explicit silence and output-only constraints take priority over progress', () => {
   for (const text of [
     '全部模块通过后给出总数。仅输出合法 JSON，键为 total，不要解释。',
@@ -400,7 +466,7 @@ test('DSH limits cumulative reminder text without resetting the budget after pro
     if (r) sent.push(r.instruction)
   }
   assert.equal(sent.length, 64)
-  assert(sent.slice(4).every(text => text.startsWith('（过程提醒）') && Buffer.byteLength(text) <= 34))
+  assert(sent.slice(4).every(text => /^(先说在做什么、做到哪了|先报当前进展)$/.test(text) && Buffer.byteLength(text) <= 34))
   assert(Buffer.byteLength(sent.join('')) <= 2048)
   assert.equal(sent.filter(x => x.includes(PROGRESS_BOUNDARIES.zh)).length, 0)
   p.startTurn('long')
@@ -436,11 +502,11 @@ test('a full byte budget closes the fast path and resets for the next user task'
   assert.equal(p.budgetExhausted('cap'), false)
 })
 
-test('all stock DSH tiers allow silent continuation when there is no new evidence', () => {
+test('all stock tiers connect the task to a finding, lead or obstacle before continuing', () => {
   const byLevel = {
-    1: /若还要用工具且有新发现.*实际检查结果.*只有摘要.*不推算总数或原因/,
-    2: /有新事实.*已查实.*保留关键条件.*没依据就继续操作/,
-    3: /能核实.*没有就直接继续.*不推测、不重复/,
+    1: /一两句正文.*解决什么问题.*已查到哪一步.*排除.*用工具/,
+    2: /先发正文.*在查什么.*验证.*有依据的进展/,
+    3: /当前任务目标.*线索、进展或阻碍.*别只预告下一步/,
   }
   for (const task of ['审查配置', 'Review settings']) {
     const p = createProgressMiddleware({ everySteps: 3 }, { tiered: true, now: () => 0 })
@@ -451,7 +517,7 @@ test('all stock DSH tiers allow silent continuation when there is no new evidenc
       const reminder = p.beforeStep('review')
       if (step % 3 || step > 12) assert.equal(reminder, null)
       else {
-        const cue = reminder.language === 'zh' ? byLevel[reminder.level] : /one .*18 words.*silently/i
+        const cue = reminder.language === 'zh' ? byLevel[reminder.level] : /English.*(?:found, ruled out|confirmed result|what you checked)/i
         assert.match(reminder.instruction, cue)
       }
     }
@@ -483,7 +549,7 @@ test('a second stock cue leaves the final answer intact when no update was warra
   }
   const second = p.beforeStep('archive')
   assert.equal(second.level, 2)
-  assert.match(second.instruction, /没依据.*完成则正常答复/)
+  assert.match(second.instruction, /有依据的进展.*完成则正常答复/)
   p.endStep('archive', { hasVisibleText: true, tools: [] })
   assert.equal(p.beforeStep('archive'), null)
   p.startTurn('archive')
@@ -502,7 +568,7 @@ test('a saved Chinese length preference stays literal across read-only, mixed an
   }
   p.startTurn('custom')
   p.endStep('custom', { ...silent, tools: ['read'] })
-  assert.match(p.beforeStep('custom').instruction, /刚读到.*只有规则或计划就直接用工具/)
+  assert.match(p.beforeStep('custom').instruction, /先说在查什么.*条件或现象.*不推断测试结果/)
 })
 
 test('500 silent responses keep the same tier and time schedule in both languages', () => {
@@ -599,7 +665,7 @@ test('one quiet continuation follows the first stock report with tools, even aft
       p.endStep('review', report)
       const hint = p.beforeStep('review')
       assert.deepEqual([hint.trigger, hint.level, hint.silent], ['pause', 0, 0])
-      assert.match(hint.instruction, hint.language === 'en' ? /Group updates.*Report new facts on cue/ : /本次提醒已结束.*同类合并.*新提醒照常报/)
+      assert.match(hint.instruction, hint.language === 'en' ? /Group similar work.*Share new findings/ : /本次提醒已结束.*同类合并.*新发现主动报/)
       assert.equal(p.beforeStep('review'), null)
       p.endStep('review', report)
       assert.equal(p.beforeStep('review'), null)
@@ -674,7 +740,7 @@ test('the quiet continuation shares both turn caps with progress reminders', () 
 })
 
 test('read-only text follows the observed tools without changing a user override', () => {
-  for (const [task, field, cue] of [['检查合并', 'reminderZh', /有新发现.*只说刚读到.*不推断测试结果.*直接用工具/], ['Review merges', 'reminderEn', /specific behavior.*just observed.*use tools silently/i]]) {
+  for (const [task, field, cue] of [['检查合并', 'reminderZh', /先说在查什么.*条件或现象.*影响.*不推断测试结果.*工具继续/], ['Review merges', 'reminderEn', /checking.*Name one item.*why it matters.*Continue with tools/i]]) {
     for (const [mode, latest, inspection] of [
       ['native', ['glob', 'read', 'grep'], true], ['native', ['write', 'read'], false],
       ['ptc', ['read', 'glob'], true], ['ptc', ['read', 'edit', 'read'], false],
@@ -706,12 +772,12 @@ test('later reads never erase earlier work when selecting the first reporting cu
       if (mode === 'ptc') p.ptcResult(id, { name: 'check' })
       for (let i = 0; i < (visible ? 2 : 1); i++) p.endStep(id, { ...silent, tools: ['read'] })
       const n = p.beforeStep(id)
-      assert.match(n.instruction, /实际检查结果.*只有摘要.*具体例子/)
-      assert.doesNotMatch(n.instruction, /刚读到|已通过/)
+      assert.match(n.instruction, /解决什么问题.*已查到哪一步.*排除/)
+      assert.doesNotMatch(n.instruction, /读到了什么条件|已通过/)
       p.endStep(id, { hasVisibleText: true, tools: ['read'] })
       p.endStep(id, { ...silent, tools: ['read'] })
       p.endStep(id, { ...silent, tools: ['glob'] })
-      assert.match(p.beforeStep(id).instruction, /刚读到.*具体条件和现象/)
+      assert.match(p.beforeStep(id).instruction, /在查什么.*条件或现象/)
     }
   }
 })
@@ -1142,7 +1208,7 @@ test('DSH includes an English boundary once and preserves the cue across tiers',
       assert.equal(r.level, step)
       assert.equal(r.instruction.includes(PROGRESS_BOUNDARIES.en), r.language === 'en' && step === 1)
       assert.equal(r.instruction.includes(PROGRESS_BOUNDARIES.zh), false)
-      assert.equal(r.instruction.includes('Use English for English requests.'), r.language === 'en')
+      assert.equal(r.instruction.includes('English'), r.language === 'en')
     }
   }
 })
@@ -1169,8 +1235,8 @@ test('one spaced post-report retry changes the built-in Chinese wording without 
     const first = sent.at(-2)[1].instruction
     const retry = sent.at(-1)[1].instruction
     if (!custom && request.startsWith('检查')) {
-      assert.match(first, /能核实/)
-      assert.match(retry, /有新证据.*一句正文.*一个新细节.*没有就继续.*正常答复/)
+      assert.match(first, /当前任务目标.*进展或阻碍/)
+      assert.match(retry, /一句正文.*任务.*发现.*查到什么.*正常答复/)
       assert.equal(Buffer.byteLength(retry), Buffer.byteLength(first))
     } else assert.equal(retry, first)
     ms = custom ? 158899 : 170599

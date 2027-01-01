@@ -164,7 +164,7 @@ async function replay(dir, everySteps, { control = false, empty = false } = {}) 
       sizes.set(row.turn, size)
       assert(+d.live <= 64 && size <= 2048 && +d.retired === 0 && +d.bytes === size)
       Object.assign(row, { trigger: d.trigger, level: +d.level, silent: +d.silent,
-        focus: d.focus, live: +d.live, bytes: size, acp: +d.acp })
+        focus: d.focus, wording: d.wording, live: +d.live, bytes: size, acp: +d.acp })
     }
     return { statics, rows, accepted }
   } finally {
@@ -201,6 +201,7 @@ function stats(rows) {
   return {
     total: rows.length, prompts: rows.filter(positive).length, bytes: rows.reduce((n, r) => n + r.units, 0),
     bare: rows.filter(r => r.bare).length, longestBare: longest(rows),
+    retries: rows.filter(r => r.wording === 'retry').length, context: rows.filter(r => r.wording === 'context').length,
     focused: focus.length, kinds: countBy(focus, r => r.focus),
     team: focus.filter(r => handoff[r.focus]).length,
   }
@@ -214,10 +215,25 @@ for (const everySteps of [3, 6]) {
     assert.deepEqual(before.rows.map(shape), actual, 'Reference diverged from the observation')
   }
   const unchanged = await replay(candidate, everySteps, { control: true })
-  assert.deepEqual(unchanged.rows.map(schedule), before.rows.map(schedule))
+  const keys = new Set(unchanged.rows.map(key))
+  const surviving = before.rows.filter(r => keys.has(key(r)))
+  for (const prior of before.rows.filter(r => !keys.has(key(r)))) assert.equal(prior.trigger, 'pause')
+  assert.deepEqual(unchanged.rows.map(schedule), surviving.map(schedule))
   for (const [i, row] of unchanged.rows.entries()) {
-    assert(row.units <= before.rows[i].units)
-    if (row.focus) assert(row.live > 4 && row.units <= 18)
+    // A longer reminder is allowed only if earlier savings already cover
+    // it at this exact point, not merely by the end of the turn.
+    assert(row.bytes <= surviving[i].bytes)
+    if (row.wording === 'context') {
+      assert(row.live > 4 && row.units <= 63 && !handoff[row.focus])
+    } else {
+      // Omitting a pause can move a periodic stock refresh. The longer
+      // 33-byte cue can only replace an 18-byte signal after that omission.
+      if (row.units > surviving[i].units) {
+        assert.equal(row.live + 1, surviving[i].live)
+        assert.deepEqual([row.units, surviving[i].units], [33, 18])
+      }
+      if (row.focus) assert(row.live > 4 && row.units <= 18)
+    }
   }
   const after = await replay(candidate, everySteps)
   const normal = evidence.filter(e => !e.protected).map(e => e.turn + '/' + e.step)

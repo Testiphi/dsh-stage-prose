@@ -1,6 +1,7 @@
 // Offline: node test/replay-handoff.mjs [DEV2_DIR [CANDIDATE_DIR [DEV1_DIR]]] [--csv]
 // All directories are extracted packages. No private log or provider is needed.
 import assert from 'node:assert/strict'
+import { checkSections } from './fixtures/replay-policy.mjs'
 import { actual, replayHooks, tools } from './fixtures/stage-hooks.mjs'
 import { stageRun } from './fixtures/stage-runs.mjs'
 
@@ -51,11 +52,11 @@ async function check(run, every, speak, refund = 'surface') {
   const play = dir => replayHooks(run, dir, every, speak, { refund })
   const result = await play(candidate)
   assert(result.attribution)
-  assert.deepEqual(result.statics, [887, 293])
+  checkSections(candidate, result.statics)
   if (baseline) {
     const prior = await play(baseline)
     assert(!prior.attribution)
-    assert.deepEqual(result.statics, prior.statics)
+    checkSections(baseline, prior.statics)
     assert.deepEqual(schedule(result.rows), schedule(prior.rows))
   }
   return result.rows

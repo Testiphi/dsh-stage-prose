@@ -11,7 +11,7 @@ test('imports legacy files without overwriting, backs up before migrating, and r
   t.after(() => {
     if (originalHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = originalHome
-    rmSync(home, { force: true, recursive: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 })
   })
   process.env.DSH_HOME = home
   const legacy = join(home, 'legacy')
@@ -59,7 +59,7 @@ test('time policy defaults, per-field disk fallback, and legacy preservation', (
   t.after(() => {
     if (originalHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = originalHome
-    rmSync(home, { force: true, recursive: true })
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 })
   })
   process.env.DSH_HOME = home
   const config = openConfig()

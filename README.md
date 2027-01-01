@@ -33,7 +33,7 @@
 **Desktop (bundled CLI).** Open DeepSeek Harness Desktop once to initialize its profile, then fully quit it from the application menu. Use the app's bundled CLI: register it via **Manage dsh Command…** and open a new terminal, or invoke `resources/runtime/cli/bin/dsh` (`dsh.cmd` on Windows) directly from the installation directory. The npm-installed DSH CLI cannot manage the desktop profile.
 
 ```sh
-dsh plugin --profile desktop add dsh-stage-prose@1.0.7 --save-exact
+dsh plugin --profile desktop add dsh-stage-prose@1.0.8 --save-exact
 ```
 
 Reopen Desktop after installation.
@@ -41,15 +41,15 @@ Reopen Desktop after installation.
 **Web (Web CLI).** Use the Web CLI to install into the Web profile, then restart the Web host.
 
 ```sh
-dsh plugin --profile web add dsh-stage-prose@1.0.7 --save-exact
+dsh plugin --profile web add dsh-stage-prose@1.0.8 --save-exact
 ```
 
-These commands pin 1.0.7. With `@latest`, the installer's release-age policy and metadata cache can temporarily select an earlier version.
+These commands pin 1.0.8. With `@latest`, the installer's release-age policy and metadata cache can temporarily select an earlier version.
 
-**Local tarball.** Run `npm pack` from a v1.0.7 checkout to create `dsh-stage-prose-1.0.7.tgz`. Replace the path below with the absolute path to your tarball (on Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.7.tgz`). For Desktop, quit the app first and run the bundled CLI:
+**Local tarball.** Run `npm pack` from a v1.0.8 checkout to create `dsh-stage-prose-1.0.8.tgz`. Replace the path below with the absolute path to your tarball (on Windows, use a path such as `E:/Downloads/dsh-stage-prose-1.0.8.tgz`). For Desktop, quit the app first and run the bundled CLI:
 
 ```sh
-dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.7.tgz" --save-exact
+dsh plugin --profile desktop add "file:/absolute/path/to/dsh-stage-prose-1.0.8.tgz" --save-exact
 ```
 
 Reopen Desktop after installation, and keep the tarball at a stable path for future installs from the profile's saved dependency. For Web, use the Web CLI with `--profile web` instead of `--profile desktop`, then restart the Web host.
@@ -108,6 +108,6 @@ node scripts/import-legacy.mjs "/absolute/path/to/old/plugin-directory"
 
 The importer prints the destination under `plugin-data/dsh-stage-prose/` and copies only missing files. Before migrating unversioned settings, it saves the original as `settings.json.v0.<id>.bak` in that directory.
 
-After verifying the imported files, remove the old package with `dsh plugin --profile desktop remove @local/dsh-stage-prose` using the app's bundled CLI, or use the Web CLI with `--profile web`. Install 1.0.7 into that same profile, then reopen Desktop or restart the Web host.
+After verifying the imported files, remove the old package with `dsh plugin --profile desktop remove @local/dsh-stage-prose` using the app's bundled CLI, or use the Web CLI with `--profile web`. Install 1.0.8 into that same profile, then reopen Desktop or restart the Web host.
 
 To uninstall Stage Prose, remove `dsh-stage-prose` from the profile using `dsh plugin --profile desktop remove dsh-stage-prose` with the app's bundled CLI (or `--profile web` with the Web CLI), then reopen Desktop or restart the Web host. User files under `plugin-data/dsh-stage-prose/` remain available for reinstall.
